@@ -48,7 +48,14 @@ export default function ConsoleValue({ value, topLevel = false, ancestors = NO_A
 
   switch (kind) {
     case 'string':
-      return <span className="console-value tok-string">{topLevel ? (value as string) : JSON.stringify(value)}</span>
+      // A top-level string is the message itself — plain text in the entry's own colour, the way a browser
+      // console prints `console.log('hi')` — so it never reads like a value: `console.log('42', 42)` shows a
+      // plain `42` beside a coloured one. Nested, a string is a value, quoted and coloured.
+      return topLevel ? (
+        <span className="console-value console-value-message">{value as string}</span>
+      ) : (
+        <span className="console-value tok-string">{JSON.stringify(value)}</span>
+      )
     case 'number':
     case 'bigint':
       return <span className="console-value tok-number">{inlineLabel(value)}</span>

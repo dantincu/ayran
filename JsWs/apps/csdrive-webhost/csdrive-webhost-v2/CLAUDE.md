@@ -4589,3 +4589,13 @@ syntax error included) still reach the page's `window` `error` listener and prin
 **An earlier version of this change ran the code as a classic script first**, falling back to a module only
 on that exact SyntaxError, to keep classic global semantics for code without `await`. It was replaced, on
 request, by this simpler, uniform rule; its error-swallowing listener went with it.
+
+**A top-level string printed exactly like the number it spelled — asked for directly: "there should be a way
+to differentiate between strings and other primitive values."** `ConsoleValue.tsx` showed a top-level string
+unquoted but in the string colour (`--tok-string`), so `console.log('42', 42)` read as two coloured `42`s. A
+top-level string is now plain text in the entry's own colour (`console-value-message`) — what a browser's own
+console does with a log message, and it also follows a warn/error entry's colour. Numbers keep `--tok-code`
+and `true`/`false`/`null`/`undefined` keep `--tok-entity`, so only real values are coloured. A nested string
+(inside an object/array preview or expansion) stays quoted and in the string colour, unchanged. Verified live
+(debug build, real CDP, computed colours): `'42'`/`'true'` rendered in the plain text colour, `42` amber,
+`true`/`null` purple, and `{s: "42", n: 42}` kept the nested string quoted.
