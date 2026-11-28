@@ -20,8 +20,6 @@ const $a: MyLibNamespace = {
     s: await fetchSources()
 };
 
-await $a.myData.load();
-
 window.$a = $a;
 
 console.log("My lib has been initialized");

@@ -33,3 +33,6 @@ export const ld = (callback?: ((data: MyLibLocalData, update: () => Promise<void
 
     return myLocalData.data;
 };
+
+await myData.load();
+await myLocalData.load();
