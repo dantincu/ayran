@@ -4459,3 +4459,118 @@ toggle left to click** (confirmed directly — the circular value renders as a p
 level (`b: {c: Object}`) and only resolved to `[Circular]` once that second level was actually opened
 (`c: [Circular]`) — confirming the ancestor-tracking guard works by actual depth, not merely catching the
 trivial one-hop case. `npm run build` (`tsc -b` + `vite build`) clean throughout.
+
+## The console viewer, continued: functions with their own properties, and native built-ins like Date
+
+Two follow-ups to the viewer above, asked for together right after it shipped, both about the same root
+limitation: a value whose real content `Object.entries` alone can't see (a function most people never
+attach anything to is the common case, but jQuery's own `$.ajax`/`$.each`/… famously does; a `Date`'s real
+value lives in an internal slot with no enumerable property at all), left as a plain, non-expandable leaf
+by the first version of this viewer.
+
+**"I remember some cases (for example, the famous jQuery) where certain functions had some properties added
+to them just like for regular objects. So we should have a way to expand function objects too."** A plain
+`function foo(){}` genuinely has nothing worth expanding — `length`/`name`/`prototype` are all
+non-enumerable by default, so `Object.entries(foo)` already, correctly, answers `[]` — but one a library
+attached real properties to (`jq.ajax = function(){}`, `jq.version = '3.7.1'`) has *actual*, enumerable own
+properties that `Object.entries` was always perfectly capable of finding; the first version's
+`ownEntries` simply special-cased every function as having none at all, before ever asking. Fixed by
+dropping that special case — a function now falls through to the exact same `Object.entries` path a plain
+object already used — so `ownEntries`/`ConsoleValue.tsx`'s own dispatch now treat "does this value have any
+own entries" as the one thing that decides whether it gets a disclosure triangle at all, **the same test a
+plain object already uses**, not a second, function-specific rule: a function with nothing attached stays
+the simple `ƒ name()` leaf it always was (nothing pointless to click); one with real properties gets the
+*same* `ExpandableNode` an object does, header and all (`typeLabelOf` special-cases a function's own header
+to read `ƒ jq() {ajax: ƒ ajax(), version: "3.7.1"}` rather than the generic ctor-name fallback, which would
+otherwise have said the far less useful "Function").
+
+**A *top-level* function (`console.log(jq)` directly) keeps showing its full source unconditionally — the
+already-approved behavior from the very first version of this feature, never touched — and, only if it also
+has its own extra properties, gets the *same* expandable node right below the source, so both are visible
+at once rather than one replacing the other**: seeing `$.ajax`'s own existence doesn't have to come at the
+cost of losing `$`'s own source, and vice versa. The circular-reference guard (`ancestors`, already built
+for a self-referencing object) was extended to functions too, for the same reason it already covered
+objects/arrays — a function *can* refer back to one of its own ancestors through a property exactly the
+way an object can, and nothing about the guard's own mechanism cared which kind of value it was protecting
+against before this, so widening it was one word, not new logic.
+
+**"And native objects like the Date object should also be expandable."** `Date`'s real value — and
+`RegExp`'s own `source`/`flags`/`lastIndex` — live in an internal slot, not any enumerable own property, so
+`Object.entries` genuinely answers `[]` for either: the *exact same shape* of gap the function bug above
+was, just a different instance check away from it. **Fixed with a small, deliberately named
+`syntheticEntriesFor`** (`lib/consoleInspect.ts`) rather than teaching `ownEntries` itself a growing list of
+special cases inline: for a `Date`, three entries describing its real value three different useful ways
+(`ISO`, `local` — its own `toString()` — and `timestamp (ms)`, its raw `getTime()`); for a `RegExp`, its real
+`source`/`flags`/`lastIndex`. Neither is a genuine own property of the instance — there's nothing to call
+"real" here the way an object's own properties are — just the clearest, most useful breakdown of what the
+object actually represents, the same honest "this is a synthetic summary, not a lie about what's really
+there" spirit `Error`'s own `message`/`stack`-first ordering already has. **Any real, separately-attached
+own property still shows too, after the synthetic part** (`d.customTag = 'x'` on a `Date` instance) — the
+synthetic entries are prepended to, not a replacement for, whatever `Object.entries` itself would have
+found, the identical "the synthetic part first, then whatever else is really there" shape `Error`'s branch
+already established. An **invalid** `Date` (`new Date('garbage')`) gets a single `{ valid: false }` entry
+instead of calling `toISOString()`, which throws for one — still expandable, never silently empty or a
+thrown error.
+
+**The collapsed one-line preview (and the inline label shown for either nested inside a parent's own
+preview) shows the value's own real `toString()` directly** (`Fri Nov 28 2026 17:00:00 GMT+0200 …`,
+`/ab+c/gi`) — **not** wrapped in `Date {...}`/`RegExp {...}` braces the way a plain object's own preview is:
+`previewOf` skips the generic brace-building step entirely for either, since repeating the same information
+in a worse, bracketed form right next to the one line that already says it plainly would be pure noise, not
+a second, more detailed view of anything. The synthetic breakdown only shows once the node is actually
+**expanded** — the toggle itself is what reveals `ISO`/`local`/`timestamp (ms)` (or `source`/`flags`/
+`lastIndex`), never the collapsed line.
+
+Node-tested (`lib/consoleInspect.ts`, the same ad-hoc script extended with 15 more assertions, 57 in
+total): a plain function's own entries stay empty (confirming the fix didn't make *every* function
+expandable, only ones that actually have something); a jQuery-style function's own attached properties are
+correctly surfaced, by kind; its own `typeLabelOf`/`previewOf` read `ƒ jqueryStyle() {ajax: ƒ ajax(),
+version: "3.0"}`; a `Date`'s `inlineLabel` is its real `toString()`, never the bare word "Date"; its
+`ownEntries` gives the `ISO`/`local`/`timestamp (ms)` breakdown (confirmed against the real `toISOString()`
+value, not just the key names); its `previewOf` skips the brace-wrapping entirely; an invalid `Date`
+answers exactly `{ valid: false }` rather than throwing; a `RegExp`'s `inlineLabel`/`previewOf` are both its
+plain `/abc/gi`, and its `ownEntries` gives the real `source`/`flags`/`lastIndex`; a `Date` with a real,
+separately-attached own property shows it after the three synthetic ones.
+
+**Verified live** (a second isolated `cargo tauri dev` instance, its own dedicated
+`WEBVIEW2_USER_DATA_FOLDER`/CDP port, real CDP throughout, a fresh JS Playground window): a real jQuery-
+style function (`jq.ajax = function ajax(){}`, `jq.version = '3.7.1'`) nested as an object's own property
+showed collapsed as `{$: ƒ jq()}`; expanding the outer object revealed `$: ƒ jq() {ajax: ƒ ajax(), version:
+"3.7.1"}` — the function itself now a **second**, independently-clickable disclosure triangle, confirmed by
+counting real toggle buttons in the live DOM (exactly 2, not 1) — and expanding *that* one in turn correctly
+revealed `ajax: ƒ ajax()` and `version: "3.7.1"`; a sibling plain function with nothing attached, expanded
+the same way, correctly stayed a bare `plain: ƒ plain()` leaf with the toggle count staying at exactly 1 —
+confirming the "only when it actually has something" gate holds, not every function suddenly expandable. A
+real top-level jQuery-style function (`console.log(jq2)`, with its own `.each`) showed **both** its full
+source text **and** a separate `ƒ jq2() {each: ƒ each()}` disclosure beneath it, which expanded correctly to
+`each: ƒ each()`; a plain top-level function (`console.log(function add(a,b){...})`) showed only its source,
+completely unchanged — the regression check for the already-approved case this follow-up was never meant to
+touch. A real `new Date(...)` showed collapsed as its own readable local-time string, and expanded to the
+real `ISO`/`local`/`timestamp (ms)` trio, the `ISO` value confirmed byte-for-byte against the input's own
+UTC timestamp; a `Date` and a `RegExp` nested together inside one object both showed their plain readable
+values in the outer preview with **no** extra bracket-wrapping around either, and expanding the `Date` entry
+specifically (while the sibling `RegExp` stayed collapsed) correctly revealed its own breakdown without
+disturbing the `RegExp`'s own simple, un-expanded display next to it. `npm run build` (`tsc -b` + `vite
+build`) clean throughout — one real TypeScript inference gap was caught and fixed in the same pass:
+`[{key,value:string}, {key,value:number}].concat(realOwnEntries(...))` inferred too narrow a union for the
+literal array to accept `realOwnEntries`' own `Array<{key:string; value:unknown}>` return type, fixed by
+widening the literal's own declared type rather than narrowing the shared helper's.
+
+**One more follow-up, reported live right after: "the color for expanding/collapsing the nodes is not
+visible enough in the color theme I'm currently using (the Golden predefined one)" — "Harvest Gold" (one of
+fifty-eight; CLAUDE.md's own "Appearance" section's "Sunny autumn" family), confirmed directly.**
+`.console-node-toggle` used `color: var(--muted)` — but **`--muted` is deliberately a *subdued* tone**
+(secondary text, a timestamp — something meant to recede), and this app's own per-theme contrast check
+("every palette's own contrast was checked... text on the page and on panels ≥ 4.5:1") only ever covers
+`--fg`/`--bg`, never `--muted` against anything: Harvest gold's own `--muted` (`#8a8035`, an olive-gold)
+sits close enough to its own `--bg` (`#fbf5d8`, a pale cream) that a 12px disclosure triangle drawn in it
+all but disappears — exactly the report. A toggle a person has to *find and click* is a real control, not
+text to skim past, so it has no business using the one color this app's own theme system never promises
+will read clearly. **Fixed by switching it to `--fg`** (every theme's own guaranteed-readable color) with
+the hover state moved from `--fg` to `--accent` (so there's still a visible color shift on hover, now that
+the resting state is no longer the dimmer of the two). Verified live (isolated `cargo tauri dev`, real CDP):
+switched the running instance's own appearance to the exact reported theme (`set_appearance({theme:
+'harvest-gold', mode: 'light'})`, confirmed via `document.documentElement.getAttribute('data-theme')`
+reading back `'harvest-gold'`) and read the toggle's own real, computed `color` directly — `rgb(53, 48,
+15)`, exactly `#35300f`, Harvest gold's own `--fg`, not the `#8a8035` `--muted` it used to be — confirmed
+against the theme's own live CSS variables read from the same page, not assumed from the stylesheet alone.

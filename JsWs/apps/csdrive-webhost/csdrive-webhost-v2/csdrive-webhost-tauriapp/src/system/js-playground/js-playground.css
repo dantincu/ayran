@@ -152,6 +152,13 @@
   margin: 2px 0;
 }
 
+/* `--fg`, not `--muted` — `--muted` is deliberately a *subdued* tone (de-emphasized text, a timestamp), and
+   every theme's own contrast check (CLAUDE.md's "Appearance": "every palette's own contrast… text on the
+   page… ≥ 4.5:1") only ever covers `--fg`/`--bg`, never `--muted` against anything — reported live as
+   genuinely too low-contrast to see at all in a theme ("Harvest gold") whose own muted tone is a close
+   olive next to its cream background. A disclosure triangle is a real control someone has to find and
+   click, not secondary text to skim past, so it gets the one color every theme is actually guaranteed to
+   read clearly. */
 .console-node-toggle {
   display: inline-flex;
   align-items: center;
@@ -162,7 +169,7 @@
   margin-right: 2px;
   border: none;
   background: transparent;
-  color: var(--muted);
+  color: var(--fg);
   cursor: pointer;
   vertical-align: -2px;
 }
@@ -173,7 +180,7 @@
 }
 
 .console-node-toggle:hover:not(:disabled) {
-  color: var(--fg);
+  color: var(--accent);
 }
 
 .console-node-chevron {

@@ -32,13 +32,17 @@ const NO_ANCESTORS: ReadonlySet<object> = new Set()
  * `lib/consoleInspect.ts`'s own doc comment for why a plain `JSON.stringify` can't be trusted for this: it
  * silently drops every function-valued property, which is exactly what made a real object print as the
  * indistinguishable, misleading `"{}"`, reported live). A plain value renders as colored inline text; an
- * object/array (or a `Map`/`Set`, read through their own real entries rather than `Object.entries`, which
- * answers nothing for either) gets a disclosure triangle and expands in place, recursively, the same way a
- * real console's own object inspector does. */
+ * object/array (or a `Map`/`Set`/`Date`/`RegExp`, each read some other way `Object.entries` alone can't —
+ * see `lib/consoleInspect.ts`) gets a disclosure triangle and expands in place, recursively, the same way a
+ * real console's own object inspector does. **A function gets one too, but only if it actually has its own
+ * extra properties to show** (asked for directly, after the first version made every function an
+ * unconditional leaf: "certain functions had some properties added to them just like for regular objects
+ * [jQuery, say] — we should have a way to expand function objects too") — a plain function with nothing
+ * attached to it stays exactly the simple leaf it always was, nothing pointless to click. */
 export default function ConsoleValue({ value, topLevel = false, ancestors = NO_ANCESTORS }: ConsoleValueProps) {
   const kind = kindOf(value)
 
-  if ((kind === 'array' || kind === 'object') && ancestors.has(value as object)) {
+  if ((kind === 'array' || kind === 'object' || kind === 'function') && ancestors.has(value as object)) {
     return <span className="console-value tok-quiet">[Circular]</span>
   }
 
@@ -54,12 +58,22 @@ export default function ConsoleValue({ value, topLevel = false, ancestors = NO_A
       return <span className="console-value tok-literal">{inlineLabel(value)}</span>
     case 'symbol':
       return <span className="console-value tok-string">{inlineLabel(value)}</span>
-    case 'function':
-      return topLevel ? (
-        <pre className="console-value-source">{functionSource(value)}</pre>
-      ) : (
-        <span className="console-value tok-function">{inlineLabel(value)}</span>
-      )
+    case 'function': {
+      const hasOwnProperties = ownEntries(value).length > 0
+      // A top-level function keeps showing its full source unconditionally — the already-approved behavior
+      // this never touches — and, only if it also has extra properties of its own, gets the *same*
+      // expandable node a nested one does, right below the source, so both are visible at once rather than
+      // one replacing the other.
+      if (topLevel) {
+        return (
+          <>
+            <pre className="console-value-source">{functionSource(value)}</pre>
+            {hasOwnProperties && <ExpandableNode value={value} ancestors={ancestors} />}
+          </>
+        )
+      }
+      return hasOwnProperties ? <ExpandableNode value={value} ancestors={ancestors} /> : <span className="console-value tok-function">{inlineLabel(value)}</span>
+    }
     case 'error':
       return <pre className="console-value-source console-value-error">{inlineLabel(value)}</pre>
     case 'array':

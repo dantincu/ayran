@@ -71,26 +71,76 @@ export function inlineLabel(value: unknown): string {
     case 'object': {
       if (value instanceof Map) return `Map(${value.size})`
       if (value instanceof Set) return `Set(${value.size})`
+      // `Date`/`RegExp` keep their real value in an internal slot, not any own property — their own
+      // `toString()` is the one thing that actually shows it (`Fri Nov 28 2026 …`, `/abc/gi`), the same
+      // reason the real console shows a Date this way rather than the bare word "Date".
+      if (value instanceof Date || value instanceof RegExp) return value.toString()
       const ctor = (value as { constructor?: { name?: string } })?.constructor?.name
       return ctor && ctor !== 'Object' ? ctor : 'Object'
     }
   }
 }
 
+/** The real, enumerable own properties of an object — the plain fallback every kind of value eventually
+ * reaches once its own special cases (`Map`/`Set`/`Date`/`RegExp`, each read some other way) are ruled
+ * out. A value that throws reading its own properties (a `Proxy` with a hostile trap) answers no entries
+ * rather than letting the viewer itself crash. */
+function realOwnEntries(value: object): Array<{ key: string; value: unknown }> {
+  try {
+    return Object.entries(value).map(([key, v]) => ({ key, value: v }))
+  } catch {
+    return []
+  }
+}
+
+/** Entries for a built-in whose real state lives in an internal slot, not any enumerable own property —
+ * `Object.entries` answers `[]` for every one of these, which is why a `Date` used to show as the bare,
+ * uninformative word "Date" with nothing at all to expand into (asked for directly: "native objects like
+ * the Date object should also be expandable"). Each gets a small, synthetic breakdown of its own real
+ * value instead — not a genuine own property, just the clearest, most useful way to show what the object
+ * actually represents — followed by any *real* own property a person separately attached to the same
+ * instance (`d.customTag = 'x'`), the same "the synthetic part first, then whatever else is really there"
+ * shape `ownEntries`' own `Error` branch already uses. `null` for anything this module doesn't have a
+ * synthetic breakdown for, which falls through to the plain `Object.entries` fallback instead. */
+function syntheticEntriesFor(value: unknown): Array<{ key: string; value: unknown }> | null {
+  if (value instanceof Date) {
+    const base: Array<{ key: string; value: unknown }> = Number.isNaN(value.getTime())
+      ? [{ key: 'valid', value: false }]
+      : [
+          { key: 'ISO', value: value.toISOString() },
+          { key: 'local', value: value.toString() },
+          { key: 'timestamp (ms)', value: value.getTime() },
+        ]
+    return base.concat(realOwnEntries(value))
+  }
+  if (value instanceof RegExp) {
+    const base: Array<{ key: string; value: unknown }> = [
+      { key: 'source', value: value.source },
+      { key: 'flags', value: value.flags },
+      { key: 'lastIndex', value: value.lastIndex },
+    ]
+    return base.concat(realOwnEntries(value))
+  }
+  return null
+}
+
 /** A value's own enumerable properties, each paired with its value — what a node shows once expanded.
- * `null`/`undefined`/a function have none (a function is a leaf everywhere except as a standalone
- * argument, where `functionSource` already shows everything there is to show). A `Map`/`Set`'s real
- * entries aren't plain own properties (`Object.entries` on either answers `[]`), so they're read through
- * their own iterator instead — the same reason `formatConsoleValue`'s plain `JSON.stringify` already
- * couldn't show them either, just a different fix for a related gap. An `Error`'s `message`/`stack` come
- * first — the two a plain `console.log(error)` already shows — then whatever else was set on it (a custom
- * `.code`, say). A `Map`/`Set`'s real entries aren't plain own properties either — the exact same gap the
- * "{}" bug above was, just one `instanceof` check away from showing nothing useful too — so those are read
- * through their own iterator instead. A value that throws reading its own properties (a `Proxy` with a
+ * `null`/`undefined` have none. **A function's own properties count too** — a plain
+ * `function foo(){}` has none worth showing (`length`/`name`/`prototype` are all non-enumerable by
+ * default, so `Object.entries` already leaves them out on its own), but one a library attached extra
+ * properties to (jQuery's own `$.ajax`/`$.each`/…, or simply `fn.extra = 1`) genuinely has real,
+ * enumerable own properties — asked for directly, after the first version of this viewer made every
+ * function an unconditional leaf: "certain functions had some properties added to them just like for
+ * regular objects... we should have a way to expand function objects too." A `Map`/`Set`'s real entries
+ * aren't plain own properties at all (`Object.entries` on either answers `[]`) — the exact same shape of
+ * gap the "{}" bug this module exists to fix already was, just one more `instanceof` check away from
+ * showing nothing useful — so those are read through their own iterator instead. An `Error`'s
+ * `message`/`stack` come first — the two a plain `console.log(error)` already shows — then whatever else
+ * was set on it (a custom `.code`, say). A value that throws reading its own properties (a `Proxy` with a
  * hostile trap) answers no entries rather than letting the viewer itself crash. */
 export function ownEntries(value: unknown): Array<{ key: string; value: unknown }> {
   const kind = kindOf(value)
-  if (kind === 'null' || kind === 'undefined' || kind === 'function') return []
+  if (kind === 'null' || kind === 'undefined') return []
   if (kind === 'error') {
     const err = value as Error & Record<string, unknown>
     const entries: Array<{ key: string; value: unknown }> = [
@@ -103,27 +153,28 @@ export function ownEntries(value: unknown): Array<{ key: string; value: unknown 
     }
     return entries
   }
-  try {
-    if (value instanceof Map) {
-      return Array.from(value.entries()).map(([k, v]) => ({ key: typeof k === 'string' ? k : inlineLabel(k), value: v }))
-    }
-    if (value instanceof Set) {
-      return Array.from(value.values()).map((v, i) => ({ key: String(i), value: v }))
-    }
-    return Object.entries(value as object).map(([key, v]) => ({ key, value: v }))
-  } catch {
-    return []
+  const synthetic = syntheticEntriesFor(value)
+  if (synthetic) return synthetic
+  if (value instanceof Map) {
+    return Array.from(value.entries()).map(([k, v]) => ({ key: typeof k === 'string' ? k : inlineLabel(k), value: v }))
   }
+  if (value instanceof Set) {
+    return Array.from(value.values()).map((v, i) => ({ key: String(i), value: v }))
+  }
+  return realOwnEntries(value as object)
 }
 
 /** The short type-name prefix shown before an expandable node's own bracketed body, whether it's still
  * collapsed or already open (the same label either way — this app's own viewer never swaps the header out
  * for something else on expanding, matching the real console's own convention of leaving it in place and
  * simply showing the children *underneath* it): empty for a plain object (the common case, nothing extra
- * worth saying), `(n)` for a non-empty array, `Map(n)`/`Set(n)` for those, and the constructor's own name
- * for anything else (a custom class instance). */
+ * worth saying), `(n)` for a non-empty array, `Map(n)`/`Set(n)` for those, `ƒ name()` for a function that
+ * has its own extra properties to show (the generic ctor-name fallback below would otherwise just say
+ * "Function" — not wrong, but a worse, less specific label than the one `inlineLabel` already has for
+ * exactly this case), and the constructor's own name for anything else (a custom class instance). */
 export function typeLabelOf(value: unknown): string {
   const kind = kindOf(value)
+  if (kind === 'function') return `${inlineLabel(value)} `
   if (kind === 'array') {
     const n = (value as unknown[]).length
     return n > 0 ? `(${n}) ` : ''
@@ -141,8 +192,12 @@ const MAX_PREVIEW_ENTRIES = 5
  * here), so this is always cheap, can't recurse into a cycle, and needs none of the ancestor-tracking a
  * real, user-driven expansion does. An array or a `Set` shows its values alone (no synthetic key) — the
  * same distinction the component's own expanded entry list makes, so the two stay consistent with each
- * other. */
+ * other. A `Date`/`RegExp` skips the bracketed body entirely — `inlineLabel` already gives its own real
+ * value (`Fri Nov 28 2026 …`, `/abc/gi`), and showing `Date {ISO: …, local: …}` *as well* would just
+ * repeat, in a worse form, what the plain label already says; the synthetic breakdown still shows once
+ * it's actually expanded (`ownEntries`), this is only about the one-line summary beside the toggle. */
 export function previewOf(value: unknown): string {
+  if (value instanceof Date || value instanceof RegExp) return inlineLabel(value)
   const isArray = kindOf(value) === 'array'
   const valueOnly = isArray || value instanceof Set
   const entries = ownEntries(value)
@@ -154,8 +209,5 @@ export function previewOf(value: unknown): string {
 }
 
 function shortValueLabel(value: unknown): string {
-  const kind = kindOf(value)
-  if (kind === 'string') return JSON.stringify(value)
-  if (kind === 'array' || kind === 'object') return inlineLabel(value)
-  return inlineLabel(value)
+  return kindOf(value) === 'string' ? JSON.stringify(value) : inlineLabel(value)
 }
