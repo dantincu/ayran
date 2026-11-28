@@ -131,6 +131,82 @@
   fill: currentColor;
 }
 
+/* The interactive console value viewer (`components/ConsoleValue.tsx`) — a disclosure tree for an
+   object/array/Map/Set, the same rough shape a browser's own devtools console uses, reached by expanding
+   what used to be a plain, JSON.stringify'd string that silently dropped every function-valued property
+   (CLAUDE.md's own account of the bug this replaces). Reuses the app's own `--tok-*` syntax-highlighting
+   palette (`App.css`) rather than a second, invented set of colors, so it already follows whatever theme —
+   including a generated one — is active. */
+.js-playground-output-arg {
+  margin-right: 6px;
+}
+
+.js-playground-output-arg:last-child {
+  margin-right: 0;
+}
+
+.console-value-source {
+  display: block;
+  white-space: pre-wrap;
+  font: inherit;
+  margin: 2px 0;
+}
+
+.console-node-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  margin-right: 2px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  vertical-align: -2px;
+}
+
+.console-node-toggle:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.console-node-toggle:hover:not(:disabled) {
+  color: var(--fg);
+}
+
+.console-node-chevron {
+  transition: transform 0.1s ease;
+}
+
+.console-node-chevron-open {
+  transform: rotate(90deg);
+}
+
+.console-node-preview {
+  color: var(--fg);
+}
+
+.console-node-entries {
+  list-style: none;
+  margin: 2px 0 2px 18px;
+  padding: 0;
+  border-left: 1px solid var(--border);
+}
+
+.console-node-entry {
+  padding: 1px 0 1px 10px;
+}
+
+.console-node-key {
+  font-weight: 500;
+}
+
+.console-node-colon {
+  color: var(--muted);
+}
+
 /* Side by side needs real width for both the editor and the output to be usable — under that, stack them
    instead, the same "give each its own line" idea `.window-item`'s own narrow-window rule already uses. */
 @media (max-width: 700px) {

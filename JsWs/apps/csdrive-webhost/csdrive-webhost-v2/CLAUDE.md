@@ -4355,3 +4355,107 @@ live**: CodeMirror on Android — no emulator was brought up for this pass; its 
 directly rather than assumed from its name, and the one thing this session's code actually changed for it
 (`tabExtensions`'s new `language` parameter) is a small, type-checked, mechanically-mirrored change next to
 the already-live-verified desktop wiring, with nothing CodeMirror-specific left to get wrong differently.
+
+## The JS Playground's own console output: an interactive, expandable viewer, not a flat JSON string
+
+**"If I run `console.log(ayran.jsPlayground)` in the console I get '{}' printed. However, if I run
+`console.log(ayran.jsPlayground.run)` I get the actual code of the function (this one works as
+expected). So it's the first case that gets it wrong: it shows a non-empty object as being empty.
+Moreover, this module shouldn't simply print the object as JSON, but have its members expandable just like
+the chrome dev tools console does."** `lib/consoleFormat.ts`'s own `formatConsoleValue` — the function the
+output pane's console interception called for every argument — turned any plain object into one flat
+string via `JSON.stringify`, which **silently drops every function-valued property with no way to ask it
+not to**: `ayran.jsPlayground` is `{ run, readFile, readFilenFile }`, three functions and nothing else, so
+`JSON.stringify` had nothing left to keep and answered `"{}"` — indistinguishable from a genuinely empty
+object. The second case the person tried (`ayran.jsPlayground.run`, a bare function passed directly) never
+went through `JSON.stringify` at all — `formatConsoleValue` already special-cased a top-level function as
+`value.toString()` — which is exactly why it "worked as expected" while the object around it didn't.
+
+**The deeper half of the ask — real, expandable members, the way a devtools console actually shows them —
+needed a different shape of fix than patching the JSON call**: a flat string can't *become* interactive
+after the fact, so the output pane no longer pre-flattens anything at all. `OutputEntry` now keeps each
+call's own **raw arguments** (`unknown[]`, not a `text: string`), and a new, pure module,
+`lib/consoleInspect.ts`, classifies a value and lists its own real entries on demand — `kindOf` (the plain
+JS kind: string/number/.../array/object/error, `Map`/`Set` folded into `object`), `inlineLabel` (a leaf's
+full display, or a node's own short header: `ƒ run()` for a function, `Array(3)`, `Map(2)`, `Set(1)`, a
+custom class's own constructor name, or nothing extra for a plain object), `ownEntries` (a value's own
+real, enumerable properties — the one thing `JSON.stringify` silently threw away for a function-valued
+property, so this is genuinely the fix for the reported bug, not a cosmetic layer on top of the same gap:
+`Object.entries` already keeps a function value exactly as it is, never stringifying it away), `typeLabelOf`
+and `previewOf` (the short, one-level-deep summary shown beside a node's own disclosure triangle — `{run: ƒ
+run(), readFile: ƒ readFile(), readFilenFile: ƒ readFilenFile()}` for the exact object that used to print
+`{}`). `Map`/`Set` are read through their own real iterator (`.entries()`/`.values()`), not
+`Object.entries`, which answers nothing for either — the identical class of gap the reported bug was, just
+one more `instanceof` check away from the same misleading "empty" result.
+
+**`components/ConsoleValue.tsx`** is the actual interactive tree, a real React component this time, not
+pure logic: a leaf (string/number/boolean/.../a nested function) renders as plain, colored inline text —
+reusing this app's own `--tok-*` syntax-highlighting palette (`App.css`) rather than a second, invented set
+of colors, so the viewer already follows whatever theme is active, generated ones included — and an
+object/array becomes an `ExpandableNode`: a small disclosure triangle (`ChevronRight`, rotated open via a
+CSS transform, disabled with no triangle at all for a genuinely empty `{}`/`[]`, so there's nothing
+pointless to click), the one-level preview beside it, and, once opened, a real indented `<ul>` of its own
+entries — each one a fresh, recursively nested `<ConsoleValue>`, so expanding keeps going as deep as the
+data actually does. **A `Set`'s own entries hide their synthetic numeric key** (both in the collapsed
+preview and the expanded list) — unlike an array's real index, a `Set`'s running count was never a key the
+value was ever stored under, so showing it would invent a fact about the data that isn't there.
+
+**A value that refers back to one of its own still-open ancestors** (`const o = {}; o.self = o`) renders as
+a plain, non-expandable `[Circular]` the instant the cycle is reached — never a second, pointless toggle
+that would only lead back to the exact same place — tracked by a `Set<object>` of ancestors threaded down
+through each recursive `<ConsoleValue>` call, grown by one every time a node is actually opened. The
+**preview** (`previewOf`) needs none of this guard at all: it only ever names a child's own one-line label,
+one level deep, so it can never recurse into a cycle in the first place — the same reason it's always cheap
+regardless of how big or self-referential the underlying value is. **A pathologically large expansion is
+capped, not left to hang the page**: `ConsoleValue.tsx`'s own `MAX_EXPANDED_ENTRIES` (500) — the same kind
+of size-based safety net this app's own internal clipboard stack and this output pane's own
+`MAX_OUTPUT_ENTRIES` already use — renders only the first 500 of a node's own entries, with a plain "… and
+N more" line in place of the rest.
+
+**A top-level argument renders slightly differently from a nested one, on purpose, matching what the
+person's own two examples already showed working and not working**: a bare top-level string shows unquoted
+(`console.log('hi')` → `hi`, the real console's own convention, and what `DEFAULT_CODE`'s own
+`console.log('Hello, world!')` already relied on reading cleanly) while a *nested* string property shows
+quoted (`{a: "hi"}`'s own `a` reads `"hi"`, the same as a browser's own devtools), and a top-level function
+still shows its **full source** (`functionSource`, `fn.toString()` — exactly the behavior already confirmed
+correct) while a *nested* function property shows only its collapsed `ƒ name()` label, not further
+expandable — deliberately: Chrome's own devtools lets a function property expand into its `arguments`/
+`caller`/`prototype`/internal-scope noise, none of which is useful here, and the one thing actually worth
+seeing (its source) is already one `console.log(obj.method)` away, exactly as the person's own second,
+already-working example does.
+
+**`lib/consoleFormat.ts` was deleted, not kept as a fallback** — once the output pane's console
+interception, and its uncaught-error/unhandled-rejection handlers, were switched to push raw arguments
+through `ConsoleValue` instead of a pre-flattened string, nothing in the app called it any more; left in
+place it would have been exactly the kind of stale, unreachable code this project's own convention says to
+delete outright rather than leave as an unused shim.
+
+Node-tested (`lib/consoleInspect.ts`, an ad-hoc script matching this project's own established pattern for
+a module with no committed test file yet; 42 assertions): every `kindOf` branch including `Map`/`Set`
+folding into `object`; `ownEntries` on the *exact* reported shape (an object whose own three properties are
+all functions) correctly keeping all three, by kind; `inlineLabel` for every kind (a string unquoted, a
+named and an anonymous function, an array, a plain object, a class instance, `Map`, `Set`, an error's own
+stack); `ownEntries` on a plain object, an array (indices, never `length`), a `Map`, a `Set`, and an `Error`
+(message/stack first, then any extra own property); `previewOf`'s truncation past 5 entries, an empty
+object/array, a non-empty array's own `(n)` count prefix with value-only entries, a `Map`'s `key: value`
+preview, a `Set`'s value-only preview with no synthetic index, and a custom class's own constructor-name
+prefix; `typeLabelOf` for a plain object (empty), an empty array (also empty — no pointless `(0)`), a
+non-empty array, a `Map` and a `Set`; and `functionSource` still showing the real source text.
+
+**Verified live** (an isolated `cargo tauri dev` instance, its own dedicated `WEBVIEW2_USER_DATA_FOLDER`/CDP
+port, real CDP throughout, a fresh JS Playground window): typing and running the *exact* reported code
+(`console.log({ run: function run(){}, ... })`) showed, collapsed, `{run: ƒ run(), readFile: ƒ readFile(),
+readFilenFile: ƒ readFilenFile()}` — the bug, confirmed fixed, not merely reasoned about — and clicking the
+real disclosure triangle expanded it to the full indented list of all three members, each correctly shown
+as `ƒ name()`; `console.log(function add(a, b) { return a + b })` still showed the complete function source
+unchanged, confirming the already-correct case wasn't disturbed; a real `{ nums: [1,2,3], m: new
+Map([['a',1]]), s: new Set(['x','y']) }`, expanded, showed `nums: (3) [1, 2, 3]`, `m: Map(1) {a: 1}`, `s:
+Set(2) {"x", "y"}` — the array's own count prefix, the Map's real key/value pair, and the Set's values with
+no synthetic index, all through real clicks on the real rendered buttons; a direct self-reference
+(`const o = {}; o.self = o`) resolved to `self: [Circular]` the instant it was expanded, with **no second
+toggle left to click** (confirmed directly — the circular value renders as a plain span, not another
+`ExpandableNode`, so there's nothing pointless to open); a cycle discovered **two levels deep**
+(`a.b.c = a`, not an immediate self-reference) correctly stayed a normal, expandable node at the first
+level (`b: {c: Object}`) and only resolved to `[Circular]` once that second level was actually opened
+(`c: [Circular]`) — confirming the ancestor-tracking guard works by actual depth, not merely catching the
+trivial one-hop case. `npm run build` (`tsc -b` + `vite build`) clean throughout.

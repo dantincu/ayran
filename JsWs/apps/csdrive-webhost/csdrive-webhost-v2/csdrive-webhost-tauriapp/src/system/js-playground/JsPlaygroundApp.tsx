@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Eraser, HelpCircle, Layers, Play, RotateCcw, Save } from 'lucide-react'
 import CodeEditor from '../../components/CodeEditor'
+import ConsoleValue from '../../components/ConsoleValue'
 import IconButton from '../../components/IconButton'
 import Modal from '../../components/Modal'
 import { getAppState, setAppState } from '../../lib/appState'
-import { formatConsoleValue } from '../../lib/consoleFormat'
 import { runScript } from '../../lib/scriptTagRunner'
 import { readTextFile } from '../../lib/fs'
 import { filenReadFile } from '../../lib/filen'
@@ -28,7 +28,11 @@ type OutputKind = 'log' | 'info' | 'warn' | 'error' | 'debug'
 interface OutputEntry {
   id: number
   kind: OutputKind
-  text: string
+  /** The call's own raw arguments, not a pre-flattened string — kept this way so the output pane can show
+   * each one through `ConsoleValue` (an interactive, expandable tree for an object/array, exactly like a
+   * real devtools console) rather than a JSON.stringify'd string that silently drops a function-valued
+   * property (see `lib/consoleInspect.ts`'s own doc comment for the exact bug this replaces). */
+  args: unknown[]
 }
 
 /** The JS Playground's own page — see CLAUDE.md's "JS Playground" for the whole feature and its trust
@@ -59,10 +63,10 @@ export default function JsPlaygroundApp() {
   const nextEntryId = useRef(0)
   const outputRef = useRef<HTMLDivElement | null>(null)
 
-  const pushEntry = useCallback((kind: OutputKind, text: string) => {
+  const pushEntry = useCallback((kind: OutputKind, args: unknown[]) => {
     setEntries((prev) => {
       const next = prev.length >= MAX_OUTPUT_ENTRIES ? prev.slice(prev.length - MAX_OUTPUT_ENTRIES + 1) : prev.slice()
-      next.push({ id: nextEntryId.current++, kind, text })
+      next.push({ id: nextEntryId.current++, kind, args })
       return next
     })
   }, [])
@@ -173,30 +177,30 @@ export default function JsPlaygroundApp() {
     }
     console.log = (...args: unknown[]) => {
       original.log(...args)
-      pushEntry('log', args.map(formatConsoleValue).join(' '))
+      pushEntry('log', args)
     }
     console.info = (...args: unknown[]) => {
       original.info(...args)
-      pushEntry('info', args.map(formatConsoleValue).join(' '))
+      pushEntry('info', args)
     }
     console.warn = (...args: unknown[]) => {
       original.warn(...args)
-      pushEntry('warn', args.map(formatConsoleValue).join(' '))
+      pushEntry('warn', args)
     }
     console.error = (...args: unknown[]) => {
       original.error(...args)
-      pushEntry('error', args.map(formatConsoleValue).join(' '))
+      pushEntry('error', args)
     }
     console.debug = (...args: unknown[]) => {
       original.debug(...args)
-      pushEntry('debug', args.map(formatConsoleValue).join(' '))
+      pushEntry('debug', args)
     }
 
     function onError(e: ErrorEvent) {
-      pushEntry('error', e.error !== undefined ? formatConsoleValue(e.error) : e.message)
+      pushEntry('error', [e.error !== undefined ? e.error : e.message])
     }
     function onRejection(e: PromiseRejectionEvent) {
-      pushEntry('error', `Unhandled promise rejection: ${formatConsoleValue(e.reason)}`)
+      pushEntry('error', ['Unhandled promise rejection:', e.reason])
     }
     window.addEventListener('error', onError)
     window.addEventListener('unhandledrejection', onRejection)
@@ -365,7 +369,11 @@ export default function JsPlaygroundApp() {
             ) : (
               entries.map((entry) => (
                 <div key={entry.id} className={`js-playground-output-entry js-playground-output-${entry.kind}`}>
-                  {entry.text}
+                  {entry.args.map((arg, i) => (
+                    <span key={i} className="js-playground-output-arg">
+                      <ConsoleValue value={arg} topLevel />
+                    </span>
+                  ))}
                 </div>
               ))
             )}
