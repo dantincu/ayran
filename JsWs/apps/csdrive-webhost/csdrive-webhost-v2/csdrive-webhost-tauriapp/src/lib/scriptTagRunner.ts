@@ -40,7 +40,13 @@
  * that's what makes it safe to call this recursively from *within* code it is itself currently running. The
  * previous call's own blob URL is also revoked at this same point (`URL.revokeObjectURL`) — not on every
  * single run forever uncollected, the same "clean up what the one before it left, not what it itself just
- * made" shape the DOM replacement already has. */
+ * made" shape the DOM replacement already has.
+ *
+ * **Always a module script (`type="module"`)**, asked for directly — so top-level `await` works (a profile
+ * doing `const js = await ayran.jsPlayground.readFile(...)`). The ordinary rules of a module apply to every
+ * run: top-level declarations stay inside it (assign to `window` what a later run should see), the code is in
+ * strict mode, and `this` is `undefined`. (An earlier version ran it as a classic script first and fell back
+ * to a module only on a top-level-`await` SyntaxError; replaced by this simpler, uniform rule.) */
 
 let currentScript: HTMLScriptElement | null = null
 let currentBlobUrl: string | null = null
@@ -51,6 +57,7 @@ export function runScript(code: string): void {
 
   const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))
   const script = document.createElement('script')
+  script.type = 'module'
   script.src = url
   currentScript = script
   currentBlobUrl = url

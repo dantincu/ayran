@@ -418,8 +418,9 @@ export default function JsPlaygroundApp() {
             </li>
           </ul>
           <p className="muted">
-            Both <code>readFile</code> functions return a <code>Promise</code> — a plain script has no top-level <code>await</code>, so use
-            <code> .then(...)</code> or wrap the call in <code>(async () =&gt; {'{'} ... {'}'})()</code>. Everything else the Notes app can do is already
+            Both <code>readFile</code> functions return a <code>Promise</code>, and top-level <code>await</code> works: every run is a module script —
+            so its top-level <code>const</code>/<code>let</code>/<code>var</code>/<code>function</code> declarations stay inside it (assign to
+            <code> window</code> what a later run should see), it is in strict mode, and <code>this</code> is <code>undefined</code>. Everything else the Notes app can do is already
             reachable too, directly, through <code>window.__TAURI__.core.invoke(...)</code> — nothing here is sandboxed away from it.
           </p>
           <div className="dialog-actions">

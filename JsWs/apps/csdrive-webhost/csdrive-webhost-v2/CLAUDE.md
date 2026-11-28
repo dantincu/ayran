@@ -4574,3 +4574,18 @@ switched the running instance's own appearance to the exact reported theme (`set
 reading back `'harvest-gold'`) and read the toggle's own real, computed `color` directly — `rgb(53, 48,
 15)`, exactly `#35300f`, Harvest gold's own `--fg`, not the `#8a8035` `--muted` it used to be — confirmed
 against the theme's own live CSS variables read from the same page, not assumed from the stylesheet alone.
+
+## JS Playground: top-level `await` — every run is a module script
+
+**Asked for directly: a profile doing `const js = await ayran.jsPlayground.readFile(...)` failed with
+"await is only valid in async functions and the top level bodies of modules."** `lib/scriptTagRunner.ts`'s
+`runScript` now always inserts the code as a **module** script (`type="module"`, still a `blob:` URL, which
+`script-src` already allows), where top-level `await` is legal. This covers the Run button, a profile's own
+auto-run, and `ayran.jsPlayground.run(...)` alike. Module rules apply to every run, and the in-app "What is
+this?" popup says so: top-level declarations (`var` included) stay inside the module — assign to `window`
+what a later run should see — the code is in strict mode, and `this` is `undefined`. Uncaught errors (a
+syntax error included) still reach the page's `window` `error` listener and print in the output pane.
+
+**An earlier version of this change ran the code as a classic script first**, falling back to a module only
+on that exact SyntaxError, to keep classic global semantics for code without `await`. It was replaced, on
+request, by this simpler, uniform rule; its error-swallowing listener went with it.

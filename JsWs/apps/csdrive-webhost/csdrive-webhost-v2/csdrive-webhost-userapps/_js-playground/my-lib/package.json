@@ -1,0 +1,15 @@
+{
+  "name": "my-js-playground-lib",
+  "version": "0.1.0",
+  "private": true,
+  "description": "My own default JS Playground profile for Ayran CsDrive WebHost, bundled into dist/main.js.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && esbuild src/main.ts --bundle --format=esm --target=es2022 --outfile=dist/main.js",
+    "watch": "esbuild src/main.ts --bundle --format=esm --target=es2022 --outfile=dist/main.js --watch"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "~5.9.0"
+  }
+}
