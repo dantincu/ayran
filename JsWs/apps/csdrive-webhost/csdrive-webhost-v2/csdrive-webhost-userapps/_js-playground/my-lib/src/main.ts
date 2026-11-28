@@ -1,14 +1,12 @@
-const invoke = async (cmd: string, args: any) => {
-    return window.__TAURI__.core.invoke(cmd, args);
-};
+import { t3i } from './t3i';
 
 // The namespace's name is the shared setting "ayranGlobal.name" (null until renamed in Settings, i.e. "ayran").
-const globalAyranPropName: string = (await invoke("get_global_setting", { key: "ayranGlobal.name" })) ?? "ayran";
+const globalAyranPropName: string = (await t3i.settings.get("ayranGlobal.name")) ?? "ayran";
 const ayran = (window as any)[globalAyranPropName] as AyranNamespace | undefined;
 
 const $a: MyLibNamespace = {
     jspg: ayran?.jsPlayground,
-    ivk: invoke,
+    t3i,
 };
 
 window.$a = $a;
