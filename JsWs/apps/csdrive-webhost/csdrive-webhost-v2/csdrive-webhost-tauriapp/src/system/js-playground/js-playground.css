@@ -191,6 +191,19 @@
   transform: rotate(90deg);
 }
 
+/* A top-level string (`ConsoleValue.tsx`'s `console-value-message`): its own colour, so it never reads like
+   an object's members (the collapsed preview is plain `--fg` text) nor like a nested string (`--tok-string`),
+   a number (`--tok-code`) or a literal (`--tok-entity`). `--tok-list` is the one palette colour the console
+   uses nowhere else. In a warning or error line it takes the line's own colour instead. */
+.console-value-message {
+  color: var(--tok-list);
+}
+
+.js-playground-output-warn .console-value-message,
+.js-playground-output-error .console-value-message {
+  color: inherit;
+}
+
 .console-node-preview {
   color: var(--fg);
 }

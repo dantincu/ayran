@@ -4599,3 +4599,11 @@ and `true`/`false`/`null`/`undefined` keep `--tok-entity`, so only real values a
 (inside an object/array preview or expansion) stays quoted and in the string colour, unchanged. Verified live
 (debug build, real CDP, computed colours): `'42'`/`'true'` rendered in the plain text colour, `42` amber,
 `true`/`null` purple, and `{s: "42", n: 42}` kept the nested string quoted.
+
+**Top-level strings then got a colour of their own — asked for directly: "let's still give string literals a
+different color than the members of objects."** Plain `--fg` was the colour of an object's collapsed preview
+(`{s: "42", n: 42}` is one plain-text line), so a top-level string read like those members. `.console-value-message`
+(`js-playground.css`) is now `--tok-list`, the one palette colour the console uses nowhere else (nested strings
+are `--tok-string`, numbers `--tok-code`, literals `--tok-entity`). In a warning or error line it inherits the
+line's own colour, so those still read as one message. Verified live (debug build, real CDP, computed colours):
+`'42'` pink `rgb(190, 24, 93)`, `42` amber, `true` purple, the object preview plain.

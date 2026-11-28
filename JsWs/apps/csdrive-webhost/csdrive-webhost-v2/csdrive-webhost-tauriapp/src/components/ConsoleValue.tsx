@@ -48,9 +48,9 @@ export default function ConsoleValue({ value, topLevel = false, ancestors = NO_A
 
   switch (kind) {
     case 'string':
-      // A top-level string is the message itself — plain text in the entry's own colour, the way a browser
-      // console prints `console.log('hi')` — so it never reads like a value: `console.log('42', 42)` shows a
-      // plain `42` beside a coloured one. Nested, a string is a value, quoted and coloured.
+      // A top-level string is the message itself — unquoted, in a colour of its own (`console-value-message`,
+      // js-playground.css), so it never reads like a number, a literal or an object's members:
+      // `console.log('42', 42)` shows two differently coloured `42`s. Nested, a string is a value, quoted and coloured.
       return topLevel ? (
         <span className="console-value console-value-message">{value as string}</span>
       ) : (

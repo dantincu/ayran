@@ -13,10 +13,8 @@ declare global {
         update: () => Promise<void>;
     }
 
-    /** Contains the notes api */
-    interface NotesApi {
-
-    }
+    /** Contains the notes api — the Notes app's own notes logic, see `src/notes.ts`. */
+    type NotesApi = import('./notes').NotesApiType
 
     interface MyNotesApi {
 
