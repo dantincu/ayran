@@ -39,11 +39,19 @@ export interface TerminalHandle {
   getSize(): { cols: number; rows: number }
   /** Gives the panel real DOM focus, so its own keydown listener (below) starts receiving real keys. */
   focus(): void
+  /** The panel's own default foreground/background — the same `#rrggbb` shape `setCell`'s own `fg`/`bg`
+   * already take, so a script can read these and feed them straight back in (e.g. to restore a cell to
+   * "whatever the panel itself would show"), or just to match a chosen theme's colors instead of guessing
+   * them. Resolved live from this app's own `--fg`/`--panel-bg` CSS variables (CLAUDE.md's "Appearance") —
+   * so it reflects the *current* theme, light/dark mode, or generated palette, not a hardcoded value. */
+  getDefaultColors(): { foreground: string; background: string }
   /** Registers a handler called for every keydown while this panel has the focus — nothing here reacts to a
-   * key itself (no caret movement, no echoing a typed character): that's entirely the handler's own job, the
-   * same "a terminal's own flexibility, with none of its behavior built in" the panel exists to offer.
-   * Returns an unsubscribe function. More than one handler may be registered at once; one throwing doesn't
-   * stop the others from being called. */
+   * key itself beyond the panel's own minimal default typing (echo/Backspace/Enter, active only while *no*
+   * handler is registered at all — see this file's own `defaultEcho`): registering even one handler turns
+   * that default off completely, so caret movement, echoing or anything else is then entirely the handler's
+   * own job, the same "a terminal's own flexibility, with none of its behavior built in" the panel exists to
+   * offer. Returns an unsubscribe function. More than one handler may be registered at once; one throwing
+   * doesn't stop the others from being called. */
   onKeyDown(handler: (e: TerminalKeyEvent) => void): () => void
 }
 
@@ -109,6 +117,15 @@ function inSelection(row: number, col: number, sel: Selection | null, cols: numb
  * means) is deliberately **not** built here — the person's own plan is a separate library (`my-lib`) built
  * on top of this substrate, not yet designed; this component is only the substrate: a colored character
  * grid, a caret, a selection, and raw keyboard forwarding, with no interpretation of any of it.
+ *
+ * **One exception, added later, on request**: with *no* `onKeyDown` handler registered at all, the panel
+ * falls back to a minimal built-in default (`defaultEcho`, below) — echo a printable character at the
+ * caret, Backspace, Enter — so a freshly opened panel, which already shows a blinking caret before any code
+ * has run, is actually usable for plain typing out of the box rather than silently absorbing every
+ * keystroke. The moment *anything* registers a handler, this default steps aside completely; it was added
+ * specifically because reports of "I cannot type anything" turned out, on live investigation, to be this
+ * absence-of-default-behavior surprising a first-time user, not a broken event path (focus and key delivery
+ * to a registered handler were both confirmed working beforehand).
  *
  * **Every method is a stable callback reading current state through refs**, mirroring the "ref mirrors state
  * for a function that must stay stable" pattern `JsPlaygroundApp.tsx` itself already uses — so
@@ -185,12 +202,62 @@ const TerminalPanel = forwardRef<TerminalHandle, object>(function TerminalPanel(
     handlersRef.current.add(handler)
     return () => handlersRef.current.delete(handler)
   }, [])
+  const getDefaultColors = useCallback(() => {
+    const el = containerRef.current
+    const style = el ? getComputedStyle(el) : undefined
+    const foreground = style?.getPropertyValue('--fg').trim() || '#000000'
+    const background = style?.getPropertyValue('--panel-bg').trim() || '#ffffff'
+    return { foreground, background }
+  }, [])
 
   useImperativeHandle(
     ref,
-    () => ({ resize, setCell, getCell, clear, setCaret, showCaret, setSelection, clearSelection, getSize, focus, onKeyDown: onKeyDownApi }),
-    [resize, setCell, getCell, clear, setCaret, showCaret, setSelection, clearSelection, getSize, focus, onKeyDownApi],
+    () => ({ resize, setCell, getCell, clear, setCaret, showCaret, setSelection, clearSelection, getSize, focus, onKeyDown: onKeyDownApi, getDefaultColors }),
+    [resize, setCell, getCell, clear, setCaret, showCaret, setSelection, clearSelection, getSize, focus, onKeyDownApi, getDefaultColors],
   )
+
+  // **A built-in default, but only while nothing has taken over** — asked for directly, after live-testing
+  // confirmed the panel's own focus/keydown delivery was never broken: a fresh terminal, before any code has
+  // registered its own `onKeyDown`, already shows a blinking caret that looks exactly like an ordinary place
+  // to type, so a person's very first try reasonably reads "I cannot type anything" from the *absence* of
+  // built-in behavior, not a bug. This default steps in only while `handlersRef.current` is empty — the
+  // instant anything registers a real handler (even one that does something else entirely, a custom line
+  // editor or no echo at all), this stops running completely and the panel goes back to being nothing more
+  // than the bare substrate this file's own design was built around. Deliberately minimal — a printable
+  // character echoes at the caret and advances it (wrapping to the next row at the end of one), Backspace
+  // erases the character behind the caret, Enter moves to the start of the next row — not a full line
+  // editor (no arrow-key caret movement, no scrolling once the last row is reached: the caret simply clamps
+  // there), and nothing held with Ctrl/Alt/Meta is echoed (reserved for whatever a real handler would do
+  // with it instead).
+  function defaultEcho(e: TerminalKeyEvent) {
+    if (e.ctrlKey || e.altKey || e.metaKey) return
+    const cur = caret ?? { row: 0, col: 0 }
+    if (e.key === 'Backspace') {
+      let { row, col } = cur
+      if (col > 0) col--
+      else if (row > 0) {
+        row--
+        col = cols - 1
+      }
+      setCell(row, col, '')
+      setCaretState({ row, col })
+      return
+    }
+    if (e.key === 'Enter') {
+      setCaretState({ row: Math.min(cur.row + 1, rows - 1), col: 0 })
+      return
+    }
+    if (e.key.length === 1) {
+      setCell(cur.row, cur.col, e.key)
+      let { row, col } = cur
+      col++
+      if (col >= cols) {
+        col = 0
+        row = Math.min(row + 1, rows - 1)
+      }
+      setCaretState({ row, col })
+    }
+  }
 
   // The container itself does nothing with a key beyond relaying it — `preventDefault` unconditionally, so
   // nothing native happens (no page scroll on arrows, no focus escaping on Tab) regardless of whether any
@@ -198,6 +265,10 @@ const TerminalPanel = forwardRef<TerminalHandle, object>(function TerminalPanel(
   function handleKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
     e.preventDefault()
     const info: TerminalKeyEvent = { key: e.key, code: e.code, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey }
+    if (handlersRef.current.size === 0) {
+      defaultEcho(info)
+      return
+    }
     handlersRef.current.forEach((handler) => {
       try {
         handler(info)

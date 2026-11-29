@@ -4872,3 +4872,431 @@ shortcuts** — starting from the Run button's own focus each time, a real Ctrl+
 `.js-playground-term`, Ctrl+Alt+3 to `.js-playground-output`, and Ctrl+Alt+1 into Monaco's own real editing
 surface (confirmed via `.closest('.monaco-editor-host')`). `npm run build` clean throughout; no Rust change,
 so `cargo build`/`cargo test --lib` don't apply.
+
+## The JS Playground's fourth panel, a four-way resizable/collapsible layout, and `jsPlayground.layout`
+
+Two asks from the next todo file. First: "a fourth panel below the logging panel: this panel will be fully
+customizable by the user-provided js code: it will be a DOM node that is created only once when the window
+loads and that DOM node's lifetime must be the same as the window lifetime (so it will not be affected by
+react's lifetime); if this DOM node approach breaks security too much, let's make it an iframe instead...
+then write (and tell me where its written) somewhere how to programmatically modify its html and
+javascript, or even directly manipulate its own DOM nodes if that is possible" — plus "all actions performed
+by this app should be available as api on the jsPlayground object, including the points below." Second:
+"now that we have 4 panels let's add horizontal and vertical space between them (I think 40px width for
+these strips will be good); dragging these strips will resize the panels accordingly; these strips should
+also have arrows for toggling on and off any of the 4 panels..." — the exact toggle rule is quoted and
+derived below, since getting it wrong would have been easy.
+
+**A plain DOM node, not an iframe — the security question answered directly, not assumed.** An iframe's
+whole purpose is *isolation*: a separate origin, a separate `window`/`document`, a CSP boundary independent
+of the parent page. None of that applies here, because there is **no isolation to add in the first place**:
+the running code already executes in this exact document, with this exact `document` object, the same "no
+eval, no sandboxing, no separate realm" trust model the whole JS Playground feature has had from its very
+first version (see "JS Playground" above). A plain node inserted into a document the running `<script>`
+already has full, unrestricted access to adds no new attack surface at all — there was never a boundary
+here for a plain node to "break." An iframe would actively work *against* this feature's own design: it
+would need a second, separate script-injection mechanism of its own (`runScript`'s `blob:`-sourced
+`<script>` trick can't reach into a different browsing context), purely to recreate something a same-
+document node already gives for free.
+
+**Where this is written down (the person's own explicit ask): the in-app "What is this?" popup
+(`JsPlaygroundApp.tsx`'s `Modal`), this `CLAUDE.md` section, and the module-level doc comment on
+`customPanelRoot` itself (`JsPlaygroundApp.tsx`) — all three say the same thing.** The running code already
+has the live element as `jsPlayground.panel.root` — a real `HTMLDivElement` — so "modifying its html" is
+`panel.root.innerHTML = '...'` or `panel.root.appendChild(...)`, and "modifying its javascript" needs no
+separate mechanism at all: the code *is* already JavaScript, with `panel.root` already in scope, so it just
+keeps writing more of it — attaching event listeners, building up child nodes by hand, anything `document`
+already lets any script do to any node. The one real caveat, pure DOM behavior and nothing specific to this
+app: a `<script>` tag written into `innerHTML` will **not** execute on its own (no browser ever runs a
+script inserted that way) — a snippet that embeds one needs its script extracted and re-inserted as a real
+element, or more simply, the logic can just be `jsPlayground.run(...)`'d separately and have *that* touch
+`panel.root` afterward. No CSS isolation either, for the identical reason: a `<style>` tag added anywhere,
+this panel included, affects the whole page.
+
+**The node is a module-level singleton** (`customPanelRoot = document.createElement('div')`,
+`JsPlaygroundApp.tsx`), created the instant the module is first evaluated — which happens once, when this
+window's own JS loads, the earliest moment "created when the window loads" could possibly mean — and never
+reassigned by anything in React. `CustomPanelHost` is the one place React ever touches it: a plain
+`<div ref={attach} />` with **no JSX children of its own**, so React's reconciler never has anything inside
+it to diff or replace; `attach` just appends `customPanelRoot` into wherever this wrapper currently is, a
+no-op the moment it's already there. This is the standard "escape React's own tree" technique, applied
+exactly once.
+
+**A disclosed, accepted nuance, not a gap**: switching to the profile editor's own view (`editingProfile`
+truthy) replaces `JsPlaygroundApp`'s **entire** returned tree — a completely different, full-page layout
+with no grid and no custom-panel wrapper at all — so the node is genuinely detached from the document for
+as long as that view is open, then reattached, unchanged, the moment the normal view returns. The JS object
+itself, its content, its listeners and any state it holds are never destroyed (nothing about unmounting a
+parent element garbage-collects a child object a module-level variable still references) — only its
+presence *in the visible document* blinks off and back on. Engineering around this would mean keeping the
+whole 4-panel grid mounted, invisibly, behind the profile editor's own page — judged not worth it for an
+edge case a person is unlikely to ever notice (the profile editor is reached rarely, and nothing about the
+panel's own content depends on staying continuously connected).
+
+**`jsPlayground.panel`**: `root` (the node itself) and `focus()` (gives it real DOM focus — the same
+convenience `terminal.focus()` already has). The panel starts with a plain placeholder message, replaced the
+first time running code sets `panel.root.innerHTML` to anything else.
+
+### The 4-panel layout (`FourPanelGrid.tsx`)
+
+**A 3×3 CSS grid**, not the simpler 2-pane flex layout the JS Playground had before this fourth panel
+existed: the four panels sit at the four corners (JS editor / terminal on the left column, output / custom
+panel on the right), a **40px vertical strip** (asked for directly: "I think 40px width... will be good" —
+the same figure used for the horizontal one) separates the two columns, a **40px horizontal strip**
+separates the two rows, and they cross at the exact center. Both strips are genuinely two non-overlapping
+segments each (above and below the center for the vertical one, to its left and right for the horizontal
+one) rather than one element spanning straight through the crossing point — **deliberately**, because the
+crossing cell is where all four arrows live together (below), and that cell must never be hidden by either
+axis collapsing; a segment living *inside* a collapsing column or row would vanish along with it, taking its
+own buttons with it; the center cell, belonging to neither main column nor main row, never does.
+
+**Dragging either strip resizes its own axis** — `colSplit`/`rowSplit`, each a 0–1 fraction clamped to
+[0.1, 0.9] so dragging alone can never squeeze a panel to nothing (the arrows, not a drag, are what actually
+collapses one all the way) — using Pointer Events (`setPointerCapture`, so the drag keeps tracking even if
+the pointer leaves the strip's own narrow hit area mid-drag) rather than separate mouse/touch handling.
+Dragging is a no-op while that axis is already collapsed: there's nothing to resize against with one side at
+zero width, and the arrows already have that job. A press that lands on one of the cluster's own arrow
+buttons never starts a drag either (checked via `closest('.js-playground-strip-arrow')` before anything
+else), so clicking an arrow is always just a click.
+
+**The toggle rule, quoted and derived exactly** ("when all 4 panels are visible, the left arrow collapses
+the 2 left panels... then pressing on opposing arrows brings those back; pressing on the same arrow again
+collapses the panels on the opposite side"): each axis is one of three states — nothing collapsed, or one
+specific side collapsed. `toggleHidden(hidden, pressed, opposite)` is the one shared function behind all
+four arrows (and both API-level `pressXArrow()` calls, below — not a second copy of the logic):
+- nothing collapsed yet → collapse `pressed` (the side whose arrow was just clicked).
+- `opposite` is the side currently collapsed → this is "the opposing arrow": restore both.
+- `pressed` is the side currently collapsed → this is "the same arrow again": collapse the *other* side
+  instead.
+
+Verified by hand-tracing all ten transitions a sequence of left/left/left/right/left and up/down/down/
+down/up produces against this exact rule before ever trusting the code — including one transition that at
+first *looked* wrong (pressing the up-arrow while the top was already collapsed was expected, by a sloppy
+first reading, to be "the opposing arrow" and restore both sides; it is not — the up-arrow's own collapse
+target *is* "top", matching the already-collapsed side exactly, so it is unambiguously "the same arrow
+again" and correctly collapses the bottom instead) — a reminder that "opposing" and "same" are about which
+*value* `hidden` currently holds relative to each arrow's own fixed target, never about which arrow was
+pressed most recently.
+
+**`jsPlayground.layout`** mirrors every one of these actions, "all actions performed by this app," asked for
+directly, word for word: `getState()` (`{colHidden, rowHidden, colSplit, rowSplit}`), the directly useful,
+idempotent setters `setColumnHidden`/`setRowHidden`/`setColumnSplit`/`setRowSplit`, and — for a script that
+wants to replicate a *click*, cycle and all, rather than just set a specific state —
+`pressLeftArrow`/`pressRightArrow`/`pressUpArrow`/`pressDownArrow`, which call the *exact same* functions
+the four real buttons call, never a second implementation that could drift from them. Every method reads the
+grid's current state through `gridRef` lazily, per call (the identical "ref read at call time, not captured
+at setup time" shape `jsPlayground.terminal` already uses), so a call made the instant the namespace exists
+safely reaches the grid once it has actually mounted a moment later.
+
+**Deliberately not persisted across a reload** — unlike the code and the profiles, which both are — a fresh
+window always starts at an even 50/50 split with nothing collapsed; simple, and not asked for otherwise.
+
+**Ctrl+Alt+4** focuses the custom panel — a natural extension of the three focus shortcuts the previous
+session's work already added, once there was a fourth panel to focus; not explicitly asked for in this todo,
+but a low-risk, consistent completion of an already-established pattern, called out here rather than slipped
+in silently.
+
+Verified live (an isolated `cargo tauri dev` instance, its own dedicated `WEBVIEW2_USER_DATA_FOLDER`/CDP
+port, real CDP throughout, a real JS Playground window): the default layout showed exactly 4 grid cells, 5
+strip pieces (2 vertical segments + 2 horizontal segments + 1 cluster) and 4 arrow buttons, with
+`layout.getState()` reading `{colHidden:'none', rowHidden:'none', colSplit:0.5, rowSplit:0.5}`.
+**The custom panel**: the default placeholder was present; real running code cleared it, inserted a real
+`<button>` with a real `addEventListener('click', ...)`, and a genuine CDP-dispatched mouse click (not
+`.click()`) on it actually fired the listener, changing its own text and setting a flag — confirming "fully
+customizable... directly manipulate its own DOM nodes" holds for real, not just in theory; `panel.focus()`
+gave it real, confirmed DOM focus. **The toggle state machine**, driven entirely through the real
+`jsPlayground.layout` API first: all ten of the hand-traced transitions above matched exactly, including the
+one that needed re-deriving by hand before trusting it. **The direct setters**: `setColumnHidden`/
+`setColumnSplit` correctly stayed independent of each other (setting a split while that axis was collapsed
+was recorded and correctly took effect the moment it was un-collapsed again), and out-of-range values
+(`5`, `-5`) were correctly clamped to `0.9`/`0.1`. **The real DOM reflects the split exactly**: at
+`colSplit=0.25`, the two columns' own measured pixel widths matched a 0.25/0.75 ratio of the available
+(strip-excluded) width precisely. **Real clicks on the actual rendered arrow buttons** (re-measuring each
+button's own position fresh after every layout change, since the cluster's own on-screen position moves
+whenever a column or row collapses — a stale, pre-captured position was the one real mistake made putting
+this together, not an app bug, caught by re-tracing before it was ever blamed on the code) produced the
+identical transitions the API-level test already proved, through the real UI this time; a stray pointer move
+right after one of those clicks changed nothing, confirming a click never also starts a drag. **A real
+pointer-drag** on the vertical strip, from its center to roughly 20% of the container's width, landed
+`colSplit` at `0.188` — matching the target closely (the small gap is the test's own rough target-position
+math, not the drag mechanism). **The persistence nuance, confirmed, not merely argued**: real, distinctive
+content (and its exact same object reference, captured and compared afterward) was placed in the custom
+panel; opening the real profile editor (through the actual "Manage profiles…" → "Edit…" UI, not a
+shortcut) confirmed both the grid and the custom-panel wrapper were genuinely gone from the DOM while that
+view was open; returning to the normal view confirmed the grid was back and the exact same marker element —
+same reference, same content — was there once more, proving the "lifetime same as the window, not React's"
+design holds end to end, not just in principle. `npm run build` clean throughout; no Rust change, so
+`cargo build`/`cargo test --lib` don't apply.
+
+## A row layout for the 4-panel grid, and the JS Playground's per-tab persistence
+
+Three asks from the next todo file: a second layout mode where all 4 panels sit side by side in one row
+(the previous section's own "Deliberately not persisted across a reload" note is superseded by the second
+and third asks here — the layout *is* persisted now, so that line no longer describes current behavior);
+persisting the panel sizes/toggle states/mode the same way the code already is; and — the one that actually
+changes what "persisted" means for this whole app — switching *every* piece of this app's own state (code,
+active profile, now also the layout) from **global** (shared by every JS Playground tab) to **per tab**.
+
+**A new backend primitive was needed for the third ask, and nothing in the app already had it.**
+`app_state` is shared by every window of the same app; `window_state` is scoped to one *window*, kept for as
+long as it exists regardless of which tab it's currently showing. Neither is "this specific tab" — a window
+can host more than one independently-opened tab of the same system app over its own lifetime (the admin's
+own "new tab"/"clone tab" on a JS Playground window makes exactly this), and `activate_tab` switches which
+one it's currently showing. A new `tab_state` table (`app_state.rs`, alongside `app_state`/`window_state`'s
+own schema) and two commands, `get_tab_state`/`set_tab_state`, follow the identical "derive identity from
+the real caller, never from anything a page says" rule those two already do: `tab_guid` is resolved
+server-side from `SecondaryWindowsState::current_tab_of(window_guid)` — the window's own, backend-tracked
+notion of which tab it's showing right now (the same field `activate_tab`/`init_window_tab` already
+maintain) — never accepted as a parameter from the caller. A window that hasn't bound to a tab yet (hasn't
+called `init_window_tab`/`add_window_tab`) has nothing to read or write, and both commands reject
+accordingly. **This doesn't widen what any window may do** — `docs/app-security.md` was checked before
+writing this, per the standing rule, specifically because a window could already reach `app_state` (shared
+by every window of the app) and `window_state` (shared by every tab of one window); `tab_state` is strictly
+*narrower* than both, so no new entry was needed there. Gone with the tab: `secondary_windows.rs`'s three
+deletion paths (`delete_window_rows`, `delete_tab_group_impl`, `close_tab_impl`) each gained the matching
+`DELETE FROM tab_state WHERE tab_guid = ?1` loop, the same "lives as long as its entry does" lifecycle
+`window_state` already has, one level more specific. `lib/currentTabState.ts` is the frontend wrapper,
+mirroring `lib/appState.ts`'s own JSON parse/stringify shape exactly.
+
+**A real, embarrassing naming collision was found by the build, not by inspection, before this ever reached
+a browser.** The obvious name for this new wrapper — mirroring `appState.ts`'s own name for the analogous
+`app_state` primitive — is `tabState.ts`. That name was already taken, by a completely unrelated, pre-
+existing module: `lib/tabState.ts`'s `usePersistedState`/`isObject`/`isStringOrNull` is about *an admin-app
+tab page's* own navigation (which folder the Files tab is browsing, which database the SQLite tab has open —
+this file's own "Each tab page of the admin-app keeps its own place") — a different "tab" entirely (the
+admin-app's own top-level tab bar, not a tab of a *secondary window*), backed by `getAppState` the whole
+time, never a tab-scoped table. The first draft of this feature wrote the new module straight to that same
+filename, silently overwriting it; `npm run build` caught it immediately and unambiguously — every real
+caller of the pre-existing module (`AppsTab.tsx`, `FilenTab.tsx`, `SqliteTab.tsx`, `StorageTab.tsx`) failed
+with "has no exported member" for every one of its real exports. Fixed by restoring the original file from
+git (`git show HEAD:…/tabState.ts`) and giving the new module its own, unambiguous name,
+`lib/currentTabState.ts`, whose own doc comment now records the collision so the next person reading either
+file understands why the names look almost-but-not-quite the same.
+
+**Why the profiles' own *list* stays global while *which one is active* becomes per tab** (asked for in the
+same breath as "the user-provided js-code and the loaded js profile… persisted on per tab basis"): a profile
+is a reusable snippet of JavaScript — one tab building a useful "seed some test data" profile should be
+immediately available to every other tab, the same reason the catalog of saved themes or saved key-colour
+lists is never split per window. Only *which one runs automatically when this tab opens* is really a
+per-tab preference. `lib/jsPlaygroundProfiles.ts`'s external shape (`JsPlaygroundProfiles`,
+`loadJsPlaygroundProfiles`/`saveJsPlaygroundProfiles`) is completely unchanged — neither `JsPlaygroundApp.tsx`
+nor `ProfilesModal.tsx` needed to change for this — but internally the list now goes through
+`getAppState`/`setAppState` (`jsPlayground.profiles`) while `activeId` goes through the new
+`getTabState`/`setTabState` (`jsPlayground.activeProfileId`), two genuinely different stores reunited into
+one object only at the boundary. **A real risk this split reintroduces, and how it's closed**: the module's
+own original, single-blob design existed specifically "so writing both together… is what keeps `activeId`
+from ever pointing at a profile that's since been deleted" — splitting them apart brings that risk straight
+back, since a tab's own saved `activeId` could now outlive the profile it names if another tab (or this one)
+deletes it from the shared list. `loadJsPlaygroundProfiles` closes it the identical way the original did:
+the saved `activeId` is checked against the *current* list on every load, silently dropped to `null` the
+moment it no longer names a real profile. **A one-time migration note for an install from before this
+change**, not a bug: its list and its (then-global) `activeId` were saved together under the one key the
+list alone now uses — the list survives untouched (`sanitizeList` reads a plain array *or* the old
+`{profiles, activeId}` shape, either way), but the old `activeId` doesn't carry forward into any tab's own
+new, per-tab slot — there's no single tab it would make sense to hand a *global* preference to — so existing
+profiles are kept, and nothing starts out "active" anywhere until a person picks one again, once.
+
+**The row layout** (`FourPanelGrid.tsx`, now a single component handling both modes — `'grid'`, the
+original 2×2, and the new `'row'`, all 4 panels side by side) is kept as one component rather than two
+specifically so the four panel *contents* (the JS editor, the terminal, the output pane, the custom panel)
+are the exact same mounted React elements regardless of which mode is showing: switching modes only ever
+changes a `style` object's `gridColumn`/`gridRow` on each cell's own wrapper, never unmounts and remounts a
+cell's children — Monaco's own buffer, the terminal's own grid content and everything else inside them
+survive a mode switch untouched, with nothing special done to preserve them (there was simply never a reason
+to tear them down). Only the *strips* — dividers and arrows, which hold no state worth preserving — are
+structurally different between the two and swapped outright.
+
+**Row mode's own toggle/resize had to be genuinely reimplemented, not reused as-is, because a single row
+has no "half."** Grid mode's cluster of four arrows sits at the one cell neither axis's own collapse ever
+hides, each arrow collapsing a whole column or row of two panels together. A row of four panels has no such
+pairing — "left" and "right" only ever mean *this one divider's own* immediate neighbor. `DividerHidden`
+(`'none' | 'left' | 'right'`) is the per-divider counterpart of grid mode's `ColHidden`/`RowHidden`, one
+instance per divider (between panels 0↔1, 1↔2, 2↔3), each with its own pair of arrows rather than sharing
+one cluster. `toggleHidden<T>(hidden, pressed, opposite)` — the exact same three-state cycle function grid
+mode's four arrows already used — is reused verbatim at this finer granularity: nothing collapsed yet →
+collapse `pressed`; `opposite` already collapsed (the opposing arrow) → restore both; `pressed` already
+collapsed (the same arrow again) → flip to collapsing `opposite` instead. `ROW_ORDER` (`topLeft`,
+`bottomLeft`, `topRight`, `bottomRight`, left to right) is a plain, documented, arbitrary choice — nothing
+about the panel names themselves implies an order once there's no 2×2 grid to read them from —
+and `rowPanelVisible(index, hidden)` computes each panel's own visibility from the three independent
+divider states (panel 0 hidden iff `hidden[0]==='left'`; panel 3 iff `hidden[2]==='right'`; an interior
+panel iff *both* its own neighboring dividers leave it alone).
+
+**Dragging a row divider transfers weight between its two neighbors, not an absolute 0–1 fraction the way
+grid mode's split is** — there's no single "fraction" for a weight-based `fr` layout the way there is for a
+two-way 0–1 split, so the drag computes a *delta* from where the pointer started, not an absolute position:
+`dragStartRef` captures `{x, weights}` once, at `pointerdown`, and every `pointermove` recomputes the new
+weights from that one snapshot (`pxPerWeight` derived from the container's own usable width and the total
+weight of the currently-*visible* panels) rather than accumulating deltas frame over frame, which would
+drift. A drag on a divider whose own neighbor is currently collapsed is a no-op (checked in
+`onRowStripPointerDown`, before any drag state is even set) — the same "nothing to resize against with one
+side at zero" reasoning grid mode's own drag guard already has.
+
+**`jsPlayground.layout` gained a top-level `getMode()`/`setMode('grid'|'row')`** (the toolbar's own new
+Columns3/LayoutGrid toggle button calls the same `setMode`), plus a `layout.row` namespace beside the
+pre-existing `layout.grid` one — `getState()` (`{hidden: [d0,d1,d2], weights: [w0,w1,w2,w3]}`),
+`setWeights([w0,w1,w2,w3])`, `setDividerHidden(divider, 'none'|'left'|'right')`, and
+`pressLeftArrow(divider)`/`pressRightArrow(divider)` (`divider` is `0`, `1` or `2`) — literally the same
+functions a click on that divider's own arrows calls. Both namespaces are always present regardless of
+which mode is actually showing, so a script can pre-configure the *other* mode's layout before ever
+switching to it. `getFullState()` (`{mode, grid, row}`) is the one combined shape `JsPlaygroundApp.tsx`
+persists under the new `jsPlayground.layout` tab-state key, debounced the same 600ms as the code.
+
+**A genuine React staleness trap was reasoned through and avoided before it ever shipped, not found live**:
+`onChange` is fired from a dedicated `useEffect` watching every piece of layout state as its own dependency,
+never threaded as an explicit new-value argument through each individual setter. By the time that effect
+runs, every one of the component's own ref mirrors (plain assignments made during render, always completed
+before an effect from that same render fires) has already been updated — so `getFullState()`, called from
+inside the `onChange` handler itself, is always reading fresh data, never a value from just before the
+state update that triggered it. Threading the new value through every setter instead would have meant
+either rebuilding ten-plus callback identities on every change (defeating the whole point of the ref-mirror
+pattern this component already relies on) or risking exactly the kind of "reads a value from one render ago"
+bug this design sidesteps entirely.
+
+Rust-tested (`app_state.rs`, `secondary_windows.rs`): `tab_state_is_scoped_per_tab_and_upserts` (raw SQL
+against the new table, mirroring `values_are_scoped_per_app_id`/`set_app_state_upserts`'s own style);
+`test_pool`'s own test fixture gained `app_state::ensure_schema(&pool).await.unwrap()` (previously only
+`init_db`'s own, narrower schema — the *real* app always calls both together at startup, but no test fixture
+built its own pool that way before this, since nothing cross-module had ever needed both tables at once) —
+caught two pre-existing tests (`closing_a_tab_deletes_it_and_its_tags_but_not_its_siblings`,
+`deleting_a_tab_group_takes_its_tabs_and_all_their_tags_but_nothing_else`) failing with "no such table:
+tab_state" the instant the new cleanup code ran against them, and in turn surfaced a second, pre-existing
+test (`a_tabs_top_bar_starts_empty_and_follows_autohide_until_closed_or_shown`) whose own hand-rolled,
+non-idempotent `CREATE TABLE global_settings (…)` (no `IF NOT EXISTS`) now collided with the schema
+`test_pool` itself provides — fixed by removing that test's own redundant statement, keeping only its
+`INSERT`. `cargo test --lib -- --test-threads=1`: 302 passed, 0 failed, 2 ignored.
+
+Verified live (isolated **debug** data folder, desktop, real CDP, a dedicated `WEBVIEW2_USER_DATA_FOLDER`/
+debugging port, a real JS Playground window opened through the admin's own `open_new_secondary_window`):
+**mode switching and content preservation** — grid mode showed exactly 4 cells plus the 4-arrow cluster, row
+mode showed the same 4 cells plus 3 independent dividers; distinctive, real content set in both the Monaco
+editor and the terminal's own cell grid (via `setCode`/`terminal.setCell`) read back byte-identical, and the
+terminal's own colours intact, after switching from grid to row and back. **The toggle cycle, mirrored
+exactly against all three dividers** — `pressLeftArrow(0)` then `pressRightArrow(0)` (opposing, restores),
+then `pressLeftArrow(0)` twice more (the second, "same arrow again," correctly flipping to collapse the
+*other* side) all matched the rule precisely; divider 1's own left/right and divider 2's own independently,
+confirmed not to disturb each other's `hidden` entries. **Panel visibility confirmed via real, measured cell
+widths, not just the state object** — collapsing panel 0 (divider 0's left), panel 1/bottomLeft (divider
+1's left) and panel 3/bottomRight (divider 2's right) each correctly zeroed the exact one cell's own
+`getBoundingClientRect().width` while the other three held their shared ~226px/301px share, and restoring
+returned all four to equal widths. **A real CDP native mouse drag** (`Input.dispatchMouseEvent`, not a
+JS-dispatched synthetic `PointerEvent` — the latter was tried first and silently did nothing at all,
+confirmed by a before/after state comparison showing zero change; `setPointerCapture` and React's own
+pointer-event delegation evidently need the browser's *real* input pipeline, the same class of dispatch
+distinction this file's own history already records for other drag mechanisms) on divider 1, dragged 80px
+right, correctly transferred weight from its right neighbor to its left (`[1,1,1,1]` → `[1, 1.354, 0.646,
+1]`); the identical real drag on a divider whose own neighbor was collapsed produced zero change, confirming
+the no-op guard; a real click directly on a divider's own arrow button toggled it without starting a drag.
+**The real toolbar toggle button**, clicked through genuine CDP mouse events (not `.click()`), switched grid
+→ row → grid, its own label (`title`/`aria-label`) correctly reading "Switch to a single row of panels" in
+grid mode and "Switch to the 2×2 grid of panels" in row mode. **Per-tab persistence, through two genuinely
+separate tabs of the one window** (`add_blank_tab` + `activate_tab`, driving the exact `onTabNavigate` →
+`location.reload()` path `main.tsx` already uses, not a hand-called backend function): a fresh second tab
+started with the plain default code and grid mode — *not* tab 1's own distinctive code and row-mode layout,
+which had just been set and saved moments before; setting tab 2's own, different distinctive code and
+row-mode layout, then switching back to tab 1, correctly restored tab 1's own saved state exactly
+(`// TAB1-MARKER`, row mode, divider 0 collapsed left) with tab 2's state completely unaffected; switching
+forward to tab 2 again correctly restored *its* own state (`// TAB2-MARKER`, divider 2 collapsed right) —
+the complete, independent round trip in both directions. **The profiles split, confirmed the same way**: a
+profile created and starred active from tab 2 showed up in tab 1's own profile *list* immediately (global),
+while tab 1's own `activeId` stayed `null` throughout, untouched — and switching back to tab 2 showed its
+own `activeId` still correctly pointing at the profile it had set, confirming the list/active split holds
+exactly as designed. Cleanup (closing the extra test tab, resetting the remaining one to a clean default)
+confirmed the window and its real tab survived closing a sibling tab intact. `npm run build` and
+`cargo test --lib` (302 tests) both clean throughout. **Not separately exercised live**: the `tab_state`
+cleanup SQL itself running against a real, populated row on tab/group/window deletion — this rests on the
+Rust tests above, which exercise the exact `DELETE FROM tab_state` statements each of the three call sites
+now runs, rather than a redundant direct-database check on top of an already-covered code path.
+
+## 20px strips, a rearranged grid-mode cluster, the terminal's default typing, and its own default colors
+
+Two more asks from the same todo file.
+
+**"The width of the strips is 40px; let's make it 20px (and of course rearrange the 20×20px buttons
+accordingly, as their size will now be equal to the width of the strips)."** `FourPanelGrid.tsx`'s `STRIP`
+dropped from 40 to 20, and every arrow button (`ARROW_SIZE`, a new constant equal to `STRIP`) grew from 18 to
+20 — exactly matching the strip width, as asked. Row mode needed nothing further: its own dividers
+(`.js-playground-strip-row-divider`) stack their two buttons *vertically*, so a 20px-wide button fits a
+20px-wide divider exactly, with nothing else competing for width on that axis.
+
+**Grid mode's cluster was the one genuine geometric conflict, and "rearrange... accordingly" is what it
+took to resolve it.** The cluster sits at the one grid cell neither axis's own collapse ever hides —
+column 2 / row 2 — a track it shares with the plain vertical/horizontal strip segments above/below and
+left/right of it, so that track's size is fixed at `STRIP` everywhere it's used, cluster included: with
+`STRIP = 20`, the crossing cell is a flat 20×20, which cannot hold four 20×20 buttons in a 2×2 arrangement no
+matter how they're laid out inside it — the geometry is simply impossible at that size. Rather than shrink
+the buttons back down (contradicting the explicit ask) or restructure the whole grid into more tracks, the
+cluster's own box is now given an **explicit size larger than its grid area** — `2 * ARROW_SIZE` in each
+dimension (40×40), set inline from the one shared constant — centered over its nominal 20×20 track via
+`justify-self`/`align-self: center` in CSS. The box simply overflows its own grid cell symmetrically by 10px
+on every side — the one place in this layout a strip's visual footprint is deliberately allowed to exceed
+its grid-area, the common "a floating control cluster is bigger than the thin dividers around it" shape.
+Nothing else about the cluster's internal 2×2 `grid-template-columns/rows: 1fr 1fr` arrangement changed.
+
+**"I cannot type anything in the terminal panel" turned out, on live investigation, to be the terminal's own
+documented design working exactly as built — not a regression.** Reproduced directly before assuming
+either way: a real mouse click on a fresh terminal panel correctly gave it DOM focus
+(`document.activeElement` became the terminal's own element), and a real CDP keystroke, with a handler
+registered via `onKeyDown`, correctly reached it and updated the grid. The panel's own, deliberately-built
+design ("it will do nothing by itself... only when configured") means a *fresh* panel — with no handler
+registered yet, which is exactly a person's very first try — shows a blinking caret (looking exactly like an
+ordinary place to type) but silently absorbs every keystroke, which reads precisely like "I cannot type
+anything" even though nothing was actually broken. Since reversing that documented, explicitly-requested
+design is a real product decision, not a coding detail, the finding was put to the person directly rather
+than guessed at either way — asked "working as designed, no change" vs. "add a built-in default echo," and
+answered: add the default.
+
+**The default is scoped to only run while *nothing* has taken over** (`TerminalPanel.tsx`'s `defaultEcho`,
+called from `handleKeyDown` only when `handlersRef.current.size === 0`): a printable character echoes at the
+caret and advances it (wrapping to the next row at the end of one, clamping rather than scrolling once the
+last row is reached), **Backspace** erases the character behind the caret, **Enter** moves to the start of
+the next row — deliberately minimal, not a full line editor (no arrow-key caret movement), and nothing held
+with Ctrl/Alt/Meta is echoed (reserved for whatever a real handler would do with it instead). The moment
+*any* `onKeyDown` handler is registered — even one that does something else entirely — this default steps
+aside completely, restoring the exact "no built-in behavior" substrate for anyone actually building something
+custom on top of it; there is no in-between state where both the default and a registered handler react to
+the same keystroke. `defaultEcho`/`handleKeyDown` are plain functions defined fresh each render (not
+memoized, unlike every *exposed* method on `TerminalHandle`, which does need a stable identity since it's
+called from outside React's render cycle) — closing over the current render's `caret`/`cols`/`rows` state
+directly is simpler and avoids a real pitfall: computing the next caret value and calling `setCell` as a side
+effect *inside* `setCaretState`'s own updater-function form would risk running that side effect twice under
+this app's `<StrictMode>` wrapper (which deliberately double-invokes a state updater passed as a function, to
+help surface exactly this class of bug) — reading fresh closure state and calling `setCell`/`setCaretState`
+as two separate, concrete-value calls sidesteps that risk entirely.
+
+**"Regarding its char-by-char customization: both foreground and background can already be set (for each
+char) — and the values for the default background (the panel's own background color) and default
+foreground should be accessible from the API."** Per-character `fg`/`bg` were already both settable via
+`setCell` from the very first version of this panel; the genuinely new piece is `getDefaultColors()`
+(`TerminalHandle`), returning `{ foreground, background }` — each the same plain `#rrggbb` string
+`setCell`'s own `fg`/`bg` already take, so a script can read these and feed them straight back in (to
+restore "whatever the panel itself would show," or just to match the active theme instead of guessing a
+color). Resolved live via `getComputedStyle(containerRef.current).getPropertyValue('--fg'/'--panel-bg')` —
+this app's own theme variables (CLAUDE.md's "Appearance"), so the answer reflects whatever theme, light/dark
+mode or generated palette is actually active, not a hardcoded guess. **"The panel's background color" is now
+also literally true, not just a phrase** — `.js-playground-term` gained `background: var(--panel-bg)`
+(previously unset, so the terminal showed the bare page background, `--bg`, unlike its sibling output pane,
+which already uses `--panel-bg` via `.js-playground-output-pane`) — a small, low-risk visual-consistency fix
+made alongside exposing the API, matching the terminal panel to how every other panel in this app already
+presents itself.
+
+**Verified live** (a fresh isolated `cargo tauri dev` instance each pass, its own dedicated
+`WEBVIEW2_USER_DATA_FOLDER`/CDP port, real CDP throughout, a genuinely never-touched JS Playground window
+for the typing test — the exact scenario the report describes): grid mode's vertical/horizontal strips and
+row mode's three dividers all measured exactly 20px wide/tall; the cluster measured a clean 40×40 box with
+all four of its own arrow buttons at exactly 20×20 and **zero overlap** among them (checked pairwise by
+rect comparison, not assumed); row mode's own divider buttons measured 20×20 with their left edge exactly
+matching their divider's own left edge (no visible overflow on that axis); two screenshots (grid and row
+mode) confirmed the result reads cleanly, not visually broken. **The terminal's default echo, end to end on
+a fresh tab**: a real mouse click correctly focused it; real CDP keystrokes for "h" then "i" echoed both
+characters at the caret in order; a real Backspace correctly erased the "i" (confirmed via `getCell`, not
+just the screenshot); a real Enter moved the caret to the next row, where typing "x" landed correctly at
+`(1, 0)`; registering a real `onKeyDown` handler and then typing "z" confirmed the default had genuinely
+stepped aside (the targeted cell stayed blank) while the newly-registered handler correctly received the
+key — the complete hand-off, in both directions, through the real UI. `getDefaultColors()` returned values
+matching the terminal's own real, live `getComputedStyle` `--fg`/`--panel-bg` exactly. A final screenshot
+showed the terminal's own background now visibly distinct from the page (confirming the CSS fix took
+effect) with "h" on the first row and "x" with a blinking caret on the second, matching the test sequence
+precisely. `npm run build` and `cargo test --lib` (302 tests, unchanged — this is a pure frontend change)
+both clean throughout; no Rust change, so `cargo test --lib` doesn't apply beyond the unrelated, already-
+passing baseline.

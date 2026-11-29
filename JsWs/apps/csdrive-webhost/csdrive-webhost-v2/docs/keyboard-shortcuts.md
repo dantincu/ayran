@@ -178,6 +178,7 @@ text box in the app.
 | **Ctrl+Alt+1** | Focuses the **JS code editor**, from anywhere on the page. |
 | **Ctrl+Alt+2** | Focuses the **terminal panel** (below the editor — see its own entry just below). |
 | **Ctrl+Alt+3** | Focuses the **output pane** (the log and the prompts below). |
+| **Ctrl+Alt+4** | Focuses the **custom panel** (bottom-right — see its own entry below). |
 
 `window.<name>.jsPlayground.readKey()` / `readLine()` / `readText()` each show one interactive line in the output pane:
 
@@ -187,7 +188,11 @@ text box in the app.
 | **Enter** | `readLine()` resolves with what was typed. |
 | **Shift+Enter** | `readText()` (a multi-line box) resolves with what was typed; plain **Enter** there just starts a new line, as usual. |
 
-The **terminal panel** itself (`window.<name>.jsPlayground.terminal`) does nothing with a keypress on its own — every key it receives while focused is handed, raw, to whatever handler the running code registered with `terminal.onKeyDown(...)`, and nothing else happens (no built-in caret movement, no echoing). What a key does there is entirely up to that code.
+The **terminal panel** itself (`window.<name>.jsPlayground.terminal`) relays every key it receives while focused, raw, to whatever handler the running code registered with `terminal.onKeyDown(...)` — with one, caret movement/echoing/everything else is entirely up to that code. With **no** handler registered at all, it falls back to a minimal built-in default instead: a printable character echoes at the caret and advances it, **Backspace** erases the character behind it, **Enter** moves to the start of the next row — so plain typing already works before any code has run. Registering even one handler turns this default off completely.
+
+The **custom panel** (`window.<name>.jsPlayground.panel`, bottom-right) is a plain, persistent DOM node the running code owns completely — it has no keyboard behavior of its own at all; whatever it does with a keypress is entirely up to whatever listeners the running code itself attaches to `panel.root`.
+
+The four panels' own **resize strips** (between them) can be dragged with the mouse or a finger. In the default **2×2 grid** layout, the small cluster of four arrows where the strips cross toggles each axis — pressing an arrow collapses the two panels on that side, pressing the opposite arrow brings them back, and pressing the same arrow again collapses the *other* side instead. Switched to the **single-row** layout (the toolbar's own grid/row toggle button), each of the 3 dividers between the 4 panels has its own left/right arrow pair instead, working the identical way but scoped to just that divider's two immediate neighbors.
 
 ## Keeping this list right
 
@@ -196,6 +201,6 @@ Ctrl+S/Ctrl+Enter), `src/lib/chords.ts` and `src/components/ChordHost.tsx` (the 
 `src/components/Pagination.tsx`, `src/components/CodeEditor.tsx` (Alt+J, giving an editor the focus),
 `src/system/notes/InsertCustomTextModal.tsx` (its own Alt+J, scoped to the variable-filling popup),
 `src/system/notes/CreateImageFromClipboardModal.tsx` (Ctrl+N) and
-`src/system/js-playground/JsPlaygroundApp.tsx` (Ctrl+Shift+Enter, Ctrl+S while editing a profile, and Ctrl+Alt+1/2/3 to focus each of the three panels;
+`src/system/js-playground/JsPlaygroundApp.tsx` (Ctrl+Shift+Enter, Ctrl+S while editing a profile, and Ctrl+Alt+1/2/3/4 to focus each of the four panels;
 `src/system/js-playground/TerminalPanel.tsx` for the terminal panel's own raw keydown forwarding) — and described for developers in the
 "Keyboard" section of `CLAUDE.md`. **A new shortcut is added to this list in the same change.**

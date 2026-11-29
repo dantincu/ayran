@@ -102,6 +102,8 @@ fn main() {
             "filen_cache_clear_branch_cache",
             "get_window_state",
             "set_window_state",
+            "get_tab_state",
+            "set_tab_state",
             "root_guid",
             "local_branches",
             "local_branch_create",

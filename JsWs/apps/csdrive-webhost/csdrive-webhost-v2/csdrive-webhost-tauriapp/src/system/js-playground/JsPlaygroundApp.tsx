@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { ArrowLeft, Eraser, HelpCircle, Layers, Play, RotateCcw, Save } from 'lucide-react'
+import { ArrowLeft, Columns3, Eraser, HelpCircle, LayoutGrid, Layers, Play, RotateCcw, Save } from 'lucide-react'
 import CodeEditor from '../../components/CodeEditor'
 import type { CodeEditorHandle } from '../../components/CodeEditor'
 import ConsoleValue from '../../components/ConsoleValue'
 import IconButton from '../../components/IconButton'
 import Modal from '../../components/Modal'
-import { getAppState, setAppState } from '../../lib/appState'
+import { getTabState, setTabState } from '../../lib/currentTabState'
 import { runScript } from '../../lib/scriptTagRunner'
 import { readTextFile } from '../../lib/fs'
 import { filenReadFile } from '../../lib/filen'
@@ -17,8 +17,20 @@ import { loadJsPlaygroundProfiles, saveJsPlaygroundProfiles, type JsPlaygroundPr
 import ProfilesModal from './ProfilesModal'
 import TerminalPanel from './TerminalPanel'
 import type { TerminalHandle, TerminalKeyEvent } from './TerminalPanel'
+import FourPanelGrid from './FourPanelGrid'
+import type { ColHidden, DividerHidden, FourPanelGridHandle, FourPanelLayoutState, RowHidden } from './FourPanelGrid'
 
+/** Both now per **tab**, not per app — asked for directly: "this app's state (including the user-provided
+ * js-code and the loaded js profile) should be persisted on per tab basis (not globally like it is now)."
+ * See `lib/tabState.ts` for why that needed a genuinely new primitive (a window can show more than one tab
+ * of this same app over its own lifetime — `get_window_state` alone can't tell two of them apart) and
+ * `lib/jsPlaygroundProfiles.ts` for the profile library itself, which stays global on purpose (only *which*
+ * one is active is per tab). */
 const CODE_KEY = 'jsPlayground.code'
+/** "The sizes and toggle states of the 4 panels (along with the aligned-horizontally mode)... persisted...
+ * just like the user-provided js-code" — one combined blob, the same debounced-save shape the code already
+ * uses, under its own key so loading one doesn't have to wait on the other. */
+const LAYOUT_KEY = 'jsPlayground.layout'
 /** Written a moment after the last keystroke, the same debounce (and reasoning — a keystroke shouldn't
  * mean a round trip) `NoteEditPage.tsx`'s own draft-saving already uses. */
 const SAVE_DEBOUNCE_MS = 600
@@ -85,6 +97,64 @@ function formatKeyResult(k: KeyResult): string {
   return [...mods, label].join('+')
 }
 
+/** The fourth, "fully customizable by the user-provided js code" panel — asked for directly: "a DOM node
+ * that is created only once when the window loads and that DOM node's lifetime must be the same as the
+ * window lifetime (so it will not be affected by react's lifetime)." A plain module-level singleton is
+ * exactly that: created the instant this module is first evaluated (which happens once, when this window's
+ * own JS loads — there is no earlier "window loads" moment to hook into), and never recreated by anything
+ * in React, since nothing in `JsPlaygroundApp` ever assigns a *new* value to this binding — only
+ * `CustomPanelHost`'s own ref callback below ever touches where it's *attached*, never what it *is*.
+ *
+ * **A plain DOM node, not an iframe — the person's own question, answered directly, not assumed.** An
+ * iframe's whole purpose is *isolation*: a separate origin, a separate `window`/`document`, a CSP boundary
+ * independent of the parent page. None of that applies here, because there is no isolation to add in the
+ * first place: the running code already executes in this exact document, with this exact `document`
+ * object, the same "no eval, no sandboxing, no separate realm" trust model this whole feature has had since
+ * before this panel existed (see CLAUDE.md's "JS Playground"). A plain node inserted into the page the
+ * running `<script>` already has full, unrestricted access to adds no new attack surface at all — there was
+ * never a boundary here to begin with, so there's nothing for a plain node to "break." An iframe would
+ * actively work *against* the feature's own design: it would need a second script-injection mechanism of
+ * its own (this document's `runScript` can't reach into a different browsing context), and the whole point
+ * of "fully customizable... directly manipulate its own DOM nodes" is already satisfied for free, with no
+ * new mechanism whatsoever, by a node living in the same document the code is already running in.
+ *
+ * **How to modify it — this is the one place that's written down, besides the in-app "What is this?"
+ * popup and CLAUDE.md's own matching section**: the running code already has this exact element, live, as
+ * `jsPlayground.panel.root` — a real `HTMLDivElement` — so "modifying its html" is `panel.root.innerHTML =
+ * '...'` or `panel.root.appendChild(...)`, and "modifying its javascript" needs no separate mechanism at
+ * all: the code *is* already JavaScript, with this node already in scope, so it just keeps writing more of
+ * it (attaching event listeners, building up child nodes by hand, anything `document` already lets any
+ * script do). The one real caveat, pure DOM behavior and nothing specific to this app: a `<script>` tag
+ * written into `innerHTML` will **not** execute on its own (no browser ever runs a script inserted that
+ * way) — a snippet that embeds one needs its script extracted and re-inserted as a real element (or, more
+ * simply, just call `jsPlayground.run(...)` for the logic and have *that* touch `panel.root` afterward,
+ * which is the same thing every other part of this feature already does). There is also no CSS isolation of
+ * any kind — a `<style>` tag added anywhere, this panel included, affects the whole page, the identical
+ * "no sandboxing" trade the rest of this feature already makes. */
+const customPanelRoot: HTMLDivElement = document.createElement('div')
+customPanelRoot.className = 'js-playground-custom-panel-root'
+customPanelRoot.tabIndex = 0
+customPanelRoot.setAttribute('aria-label', 'Custom panel, fully controlled by the running JavaScript code')
+customPanelRoot.innerHTML = '<p class="muted js-playground-custom-panel-empty">Nothing here yet — fully controlled by the running JavaScript code (<code>jsPlayground.panel.root</code>).</p>'
+
+/** Attaches the one, persistent `customPanelRoot` to wherever React currently renders this host — never
+ * giving React any JSX children of its own, so its reconciler never has anything here to diff or replace.
+ * Re-attaching is a no-op the moment it's already attached (checked directly, not assumed) — this only
+ * actually *moves* the node the first time a wrapper mounts, or if `JsPlaygroundApp` itself were to
+ * fully unmount and remount (switching to and from the profile editor's own, entirely different view does
+ * exactly this: the node is briefly detached from the document while that view is open, with all of its own
+ * content, listeners and state fully intact in memory regardless, and reattaches, unchanged, the moment the
+ * normal view comes back — a disclosed, accepted nuance, not a gap: engineering around it would mean
+ * keeping this panel mounted, invisibly, even behind the profile editor's own full-page view). */
+function CustomPanelHost() {
+  const attach = useCallback((container: HTMLDivElement | null) => {
+    if (container && customPanelRoot.parentElement !== container) {
+      container.appendChild(customPanelRoot)
+    }
+  }, [])
+  return <div className="js-playground-custom-panel-wrap" ref={attach} />
+}
+
 /** The JS Playground's own page — see CLAUDE.md's "JS Playground" for the whole feature and its trust
  * model. A code editor, an output pane showing whatever the code prints (via `console.*`, plus uncaught
  * errors and unhandled promise rejections, plus the three interactive "read" calls below), a fully
@@ -115,6 +185,16 @@ export default function JsPlaygroundApp() {
   const outputRef = useRef<HTMLDivElement | null>(null)
   const jsEditorRef = useRef<CodeEditorHandle>(null)
   const terminalRef = useRef<TerminalHandle>(null)
+  const gridRef = useRef<FourPanelGridHandle>(null)
+  // Read once, by the loading effect below, before `FourPanelGrid` ever mounts — a ref, not state: nothing
+  // needs to *re-render* when this resolves, it only needs to be there in time for `FourPanelGrid`'s own
+  // `initial` prop, which (like every other `useState` initializer) is read exactly once, at mount.
+  const layoutInitialRef = useRef<FourPanelLayoutState | undefined>(undefined)
+  const layoutSaveTimer = useRef<number | null>(null)
+  // Mirrors `FourPanelGrid`'s own `mode` purely so the toolbar's own toggle button (below) can show which
+  // mode a click would switch *to* — `FourPanelGrid` itself remains the one source of truth; this is kept
+  // in step by `handleLayoutChange` (below), the same notification that already drives the debounced save.
+  const [layoutMode, setLayoutMode] = useState<'grid' | 'row'>('grid')
   // One pending `resolve` per still-unanswered prompt entry, keyed by the entry's own id — a plain ref, not
   // state: nothing about the resolve function itself is ever rendered, only looked up once, when its entry
   // is finally answered.
@@ -151,14 +231,17 @@ export default function JsPlaygroundApp() {
   const readLine = useCallback(() => requestPrompt<string>('prompt-line'), [requestPrompt])
   const readText = useCallback(() => requestPrompt<string>('prompt-text'), [requestPrompt])
 
-  // Loads the persisted code once; a fresh install (nothing saved yet) starts from a small, working example
-  // rather than a blank box, so the Run button and its shortcut have something to show off immediately.
+  // Loads this *tab's own* persisted code and layout together, once, before anything renders — a fresh
+  // tab (nothing saved yet under either key) starts the code from a small, working example (so the Run
+  // button and its shortcut have something to show off immediately) and the layout from `FourPanelGrid`'s
+  // own built-in defaults (by simply never giving it an `initial` prop at all).
   useEffect(() => {
     let cancelled = false
-    getAppState<string>(CODE_KEY).then((saved) => {
+    Promise.all([getTabState<string>(CODE_KEY), getTabState<FourPanelLayoutState>(LAYOUT_KEY)]).then(([savedCode, savedLayout]) => {
       if (cancelled) return
-      const initial = saved ?? DEFAULT_CODE
+      const initial = savedCode ?? DEFAULT_CODE
       codeRef.current = initial
+      layoutInitialRef.current = savedLayout
       setCodeState(initial)
     })
     return () => {
@@ -170,21 +253,47 @@ export default function JsPlaygroundApp() {
   // the same shape `NoteEditPage.tsx`'s own draft-saving already uses, for the same reason. Also what
   // `jsPlayground.setCode(...)` calls — "the js code can modify itself," asked for directly — so a script
   // that rewrites its own source goes through the exact same path a person's own typing already does: the
-  // editor shows the new text, and it's persisted the same debounced way.
+  // editor shows the new text, and it's persisted the same debounced way. **Per tab**, not per app, since
+  // this change: `getTabState`/`setTabState`, not `getAppState`/`setAppState`.
   const handleChange = useCallback((value: string) => {
     codeRef.current = value
     setCodeState(value)
     if (saveTimer.current != null) window.clearTimeout(saveTimer.current)
     saveTimer.current = window.setTimeout(() => {
       saveTimer.current = null
-      setAppState(CODE_KEY, value).catch(() => {})
+      setTabState(CODE_KEY, value).catch(() => {})
     }, SAVE_DEBOUNCE_MS)
   }, [])
   useEffect(
     () => () => {
       if (saveTimer.current != null) {
         window.clearTimeout(saveTimer.current)
-        setAppState(CODE_KEY, codeRef.current).catch(() => {})
+        setTabState(CODE_KEY, codeRef.current).catch(() => {})
+      }
+    },
+    [],
+  )
+
+  // The same debounced-save shape as the code above, for the combined `{mode, grid, row}` layout blob —
+  // fired by `FourPanelGrid`'s own `onChange` (below), never given the new value directly: it reads it back
+  // fresh with `gridRef.current.getFullState()`, which is always safe the instant `onChange` fires (see
+  // `FourPanelGrid.tsx`'s own doc comment on why).
+  const handleLayoutChange = useCallback(() => {
+    const state = gridRef.current?.getFullState()
+    if (!state) return
+    setLayoutMode(state.mode)
+    if (layoutSaveTimer.current != null) window.clearTimeout(layoutSaveTimer.current)
+    layoutSaveTimer.current = window.setTimeout(() => {
+      layoutSaveTimer.current = null
+      setTabState(LAYOUT_KEY, state).catch(() => {})
+    }, SAVE_DEBOUNCE_MS)
+  }, [])
+  useEffect(
+    () => () => {
+      if (layoutSaveTimer.current != null) {
+        window.clearTimeout(layoutSaveTimer.current)
+        const state = gridRef.current?.getFullState()
+        if (state) setTabState(LAYOUT_KEY, state).catch(() => {})
       }
     },
     [],
@@ -225,6 +334,40 @@ export default function JsPlaygroundApp() {
       getSize: () => terminalRef.current?.getSize() ?? { cols: 0, rows: 0 },
       focus: () => terminalRef.current?.focus(),
       onKeyDown: (handler: (e: TerminalKeyEvent) => void) => terminalRef.current?.onKeyDown(handler) ?? (() => {}),
+      getDefaultColors: () => terminalRef.current?.getDefaultColors() ?? { foreground: '#000000', background: '#ffffff' },
+    }
+    // The fourth panel's own API — the node itself is the module-level singleton above, never recreated
+    // here; `focus()` is the one extra convenience `jsPlayground.terminal.focus()` already has too.
+    const panel = {
+      root: customPanelRoot,
+      focus: () => customPanelRoot.focus(),
+    }
+    // "All actions performed by this app should be available as api on the jsPlayground object" — the
+    // strips' own arrows and drag handles, mirrored one for one through `gridRef`, read lazily per call
+    // exactly like `terminal` above, for the identical reason (the grid mounts a moment after this effect
+    // runs, so a call made the instant the namespace exists would otherwise race the ref not being
+    // attached yet).
+    const layout = {
+      getMode: () => gridRef.current?.getMode() ?? 'grid',
+      setMode: (value: 'grid' | 'row') => gridRef.current?.setMode(value),
+      grid: {
+        getState: () => gridRef.current?.grid.getState() ?? { colHidden: 'none' as ColHidden, rowHidden: 'none' as RowHidden, colSplit: 0.5, rowSplit: 0.5 },
+        setColumnHidden: (value: ColHidden) => gridRef.current?.grid.setColumnHidden(value),
+        setRowHidden: (value: RowHidden) => gridRef.current?.grid.setRowHidden(value),
+        setColumnSplit: (fraction: number) => gridRef.current?.grid.setColumnSplit(fraction),
+        setRowSplit: (fraction: number) => gridRef.current?.grid.setRowSplit(fraction),
+        pressLeftArrow: () => gridRef.current?.grid.pressLeftArrow(),
+        pressRightArrow: () => gridRef.current?.grid.pressRightArrow(),
+        pressUpArrow: () => gridRef.current?.grid.pressUpArrow(),
+        pressDownArrow: () => gridRef.current?.grid.pressDownArrow(),
+      },
+      row: {
+        getState: () => gridRef.current?.row.getState() ?? { hidden: ['none', 'none', 'none'] as [DividerHidden, DividerHidden, DividerHidden], weights: [1, 1, 1, 1] as [number, number, number, number] },
+        setWeights: (weights: [number, number, number, number]) => gridRef.current?.row.setWeights(weights),
+        setDividerHidden: (divider: 0 | 1 | 2, value: DividerHidden) => gridRef.current?.row.setDividerHidden(divider, value),
+        pressLeftArrow: (divider: 0 | 1 | 2) => gridRef.current?.row.pressLeftArrow(divider),
+        pressRightArrow: (divider: 0 | 1 | 2) => gridRef.current?.row.pressRightArrow(divider),
+      },
     }
     const playground = {
       run: runScript,
@@ -235,6 +378,8 @@ export default function JsPlaygroundApp() {
       readLine,
       readText,
       terminal,
+      panel,
+      layout,
     }
 
     getAyranGlobalName()
@@ -368,8 +513,9 @@ export default function JsPlaygroundApp() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [run])
 
-  // Ctrl+Alt+1/2/3 focus the editor / the terminal panel / the output pane — asked for directly ("shortcuts
-  // for focusing each of the 3 panels"). Checked directly, the same way Ctrl+Shift+Enter above already was,
+  // Ctrl+Alt+1/2/3/4 focus the editor / the terminal panel / the output pane / the custom panel — asked for
+  // directly ("shortcuts for focusing each of the 3 panels," extended to a natural Ctrl+Alt+4 once a fourth
+  // panel existed to focus). Checked directly, the same way Ctrl+Shift+Enter above already was,
   // against both bundled editors' real keymaps before picking it: neither Monaco's bare core nor
   // CodeMirror's bundled `@codemirror/commands` keymap binds anything on Ctrl+Alt+1/2/3. Registered on the
   // *capture* phase — the same "must win regardless of what currently has the focus" guarantee this app's
@@ -389,6 +535,9 @@ export default function JsPlaygroundApp() {
       } else if (e.key === '3') {
         e.preventDefault()
         outputRef.current?.focus()
+      } else if (e.key === '4') {
+        e.preventDefault()
+        customPanelRoot.focus()
       }
     }
     window.addEventListener('keydown', onKeyDown, true)
@@ -472,7 +621,7 @@ export default function JsPlaygroundApp() {
           <IconButton icon={Save} label="Save (Ctrl+S)" onClick={saveProfileEdits} disabled={!profileDirty} />
         </div>
         <div className="js-playground-panes">
-          <div className="js-playground-pane js-playground-editor-pane js-playground-profile-pane">
+          <div className="js-playground-pane">
             <CodeEditor value={editingProfile.code} onChange={(value) => setEditingProfile({ ...editingProfile, code: value })} fileName="profile.js" />
           </div>
         </div>
@@ -490,45 +639,50 @@ export default function JsPlaygroundApp() {
           Run
         </button>
         <IconButton icon={Eraser} label="Clear the output" onClick={() => setEntries([])} disabled={entries.length === 0} />
+        <IconButton
+          icon={layoutMode === 'grid' ? Columns3 : LayoutGrid}
+          label={layoutMode === 'grid' ? 'Switch to a single row of panels' : 'Switch to the 2×2 grid of panels'}
+          onClick={() => gridRef.current?.setMode(layoutMode === 'grid' ? 'row' : 'grid')}
+        />
         <IconButton icon={Layers} label="Manage profiles…" onClick={() => setProfilesModalOpen(true)} />
         <IconButton icon={HelpCircle} label="What is this?" onClick={() => setHelpOpen(true)} />
         <span className="muted js-playground-hint">
           Ctrl+Shift+Enter runs the code{activeProfile ? ` · "${activeProfile.name}" runs automatically on open` : ''}
         </span>
       </div>
-      <div className="js-playground-panes">
-        <div className="js-playground-pane js-playground-editor-pane">
-          <div className="js-playground-js-editor-wrap">
-            <CodeEditor ref={jsEditorRef} value={code} onChange={handleChange} fileName="playground.js" />
+      <FourPanelGrid
+        ref={gridRef}
+        initial={layoutInitialRef.current}
+        onChange={handleLayoutChange}
+        topLeft={<CodeEditor ref={jsEditorRef} value={code} onChange={handleChange} fileName="playground.js" />}
+        bottomLeft={<TerminalPanel ref={terminalRef} />}
+        topRight={
+          <div className="js-playground-output-pane">
+            <div className="js-playground-output" ref={outputRef} tabIndex={0} aria-label="Output and prompts">
+              {entries.length === 0 ? (
+                <p className="muted js-playground-output-empty">Nothing printed yet. Press Run (or Ctrl+Shift+Enter) to execute the code.</p>
+              ) : (
+                entries.map((entry) =>
+                  isPromptEntry(entry) ? (
+                    <div key={entry.id} className="js-playground-output-entry js-playground-output-prompt">
+                      <PromptRow entry={entry} onComplete={completePrompt} />
+                    </div>
+                  ) : (
+                    <div key={entry.id} className={`js-playground-output-entry js-playground-output-${entry.kind}`}>
+                      {entry.args.map((arg, i) => (
+                        <span key={i} className="js-playground-output-arg">
+                          <ConsoleValue value={arg} topLevel />
+                        </span>
+                      ))}
+                    </div>
+                  ),
+                )
+              )}
+            </div>
           </div>
-          <div className="js-playground-term-wrap">
-            <TerminalPanel ref={terminalRef} />
-          </div>
-        </div>
-        <div className="js-playground-pane js-playground-output-pane">
-          <div className="js-playground-output" ref={outputRef} tabIndex={0} aria-label="Output and prompts">
-            {entries.length === 0 ? (
-              <p className="muted js-playground-output-empty">Nothing printed yet. Press Run (or Ctrl+Shift+Enter) to execute the code.</p>
-            ) : (
-              entries.map((entry) =>
-                isPromptEntry(entry) ? (
-                  <div key={entry.id} className="js-playground-output-entry js-playground-output-prompt">
-                    <PromptRow entry={entry} onComplete={completePrompt} />
-                  </div>
-                ) : (
-                  <div key={entry.id} className={`js-playground-output-entry js-playground-output-${entry.kind}`}>
-                    {entry.args.map((arg, i) => (
-                      <span key={i} className="js-playground-output-arg">
-                        <ConsoleValue value={arg} topLevel />
-                      </span>
-                    ))}
-                  </div>
-                ),
-              )
-            )}
-          </div>
-        </div>
-      </div>
+        }
+        bottomRight={<CustomPanelHost />}
+      />
       {profilesModalOpen && profiles && (
         <ProfilesModal
           profiles={profiles}
@@ -580,9 +734,37 @@ export default function JsPlaygroundApp() {
               <code>{ayranName}.jsPlayground.terminal</code> — a fully controllable panel below the editor: <code>setCell(row, col, ch, fg, bg)</code>,{' '}
               <code>getCell(row, col)</code>, <code>clear(fg, bg)</code>, <code>resize(cols, rows)</code>, <code>setCaret(row, col)</code>,{' '}
               <code>showCaret(bool)</code>, <code>setSelection(startRow, startCol, endRow, endCol)</code>, <code>clearSelection()</code>,{' '}
-              <code>getSize()</code>, <code>focus()</code>, and <code>onKeyDown(handler)</code> (returns an unsubscribe function) for every keypress while
-              it has the focus. The panel does nothing on its own — no built-in caret movement, no echoing — it's exactly the kind of flexibility a
-              terminal emulator has, with none of the behavior: what each key does is entirely up to the handler you register.
+              <code>getSize()</code>, <code>focus()</code>, <code>onKeyDown(handler)</code> (returns an unsubscribe function) for every keypress while it
+              has the focus, and <code>getDefaultColors()</code> (<code>{'{ foreground, background }'}</code>, each a <code>#rrggbb</code> string — the
+              panel's own current colors, resolved live from the active theme, in the same shape <code>setCell</code>'s own <code>fg</code>/<code>bg</code>
+              already take). With <strong>no</strong> <code>onKeyDown</code> handler registered at all, the panel falls back to a minimal built-in default —
+              a printable character echoes at the caret and advances it, Backspace erases the character behind it, Enter moves to the start of the next row
+              — so plain typing already works before any code runs. The moment you register even one handler, that default steps aside completely: caret
+              movement, echoing, anything else is then entirely up to your own handler, exactly the kind of flexibility a terminal emulator has, with none
+              of the behavior built in beyond that one convenience.
+            </li>
+            <li>
+              <code>{ayranName}.jsPlayground.panel.root</code> — the fourth panel, bottom-right: a real, plain <code>HTMLDivElement</code>, created once
+              when this window first loaded and living for as long as it does (not tied to this page's own React components) — not an iframe, because
+              there's no isolation boundary to add: this code already runs in the same document, so <code>panel.root.innerHTML = …</code>,{' '}
+              <code>panel.root.appendChild(…)</code> and attaching your own event listeners are all it takes. A <code>&lt;script&gt;</code> tag written
+              into its <code>innerHTML</code> won't run on its own (ordinary DOM behavior) — for logic, just keep writing JavaScript, the same code that
+              already has <code>panel.root</code> in scope. <code>panel.focus()</code> gives it the focus. No CSS isolation either: a <code>&lt;style&gt;</code>{' '}
+              tag anywhere, this panel included, affects the whole page.
+            </li>
+            <li>
+              <code>{ayranName}.jsPlayground.layout</code> — the panel layout the strips between the panels already offer, as calls. Two modes:{' '}
+              <code>getMode()</code> (<code>'grid'</code> or <code>'row'</code>) and <code>setMode(mode)</code> switch between the 2×2 grid and all 4
+              panels side by side in one row — the toolbar's own grid/row button does the same thing. <code>layout.grid</code>:{' '}
+              <code>getState()</code> (<code>{'{ colHidden, rowHidden, colSplit, rowSplit }'}</code>), <code>setColumnHidden('none'|'left'|'right')</code>,{' '}
+              <code>setRowHidden('none'|'top'|'bottom')</code>, <code>setColumnSplit(fraction)</code>, <code>setRowSplit(fraction)</code> (each 0–1), and{' '}
+              <code>pressLeftArrow()</code> / <code>pressRightArrow()</code> / <code>pressUpArrow()</code> / <code>pressDownArrow()</code> — literally the
+              same function a click on that arrow calls, cycle and all. <code>layout.row</code>: <code>getState()</code> (
+              <code>{'{ hidden: [d0,d1,d2], weights: [w0,w1,w2,w3] }'}</code>), <code>setWeights([w0,w1,w2,w3])</code>,{' '}
+              <code>setDividerHidden(divider, 'none'|'left'|'right')</code>, and <code>pressLeftArrow(divider)</code> / <code>pressRightArrow(divider)</code>{' '}
+              (<code>divider</code> is <code>0</code>, <code>1</code> or <code>2</code> — between panels 0↔1, 1↔2, 2↔3) — the same cycle rule, scoped to
+              one divider's own two neighbors instead of a whole half of the grid (see CLAUDE.md's "The JS Playground's fourth panel..." for the exact
+              rule, and why it generalizes this way).
             </li>
           </ul>
           <p className="muted">
@@ -593,8 +775,12 @@ export default function JsPlaygroundApp() {
             is sandboxed away from it.
           </p>
           <p className="muted">
-            <strong>Ctrl+Alt+1</strong> / <strong>Ctrl+Alt+2</strong> / <strong>Ctrl+Alt+3</strong> focus the editor / the terminal panel / the output pane,
-            from anywhere on this page.
+            The code, the active profile and the panel layout are all saved **per tab** — a different tab of this same window (the admin's own "new tab"/
+            "clone tab") has its own, independent copy of each; the library of saved profiles itself (Manage profiles…) is shared by every tab.
+          </p>
+          <p className="muted">
+            <strong>Ctrl+Alt+1</strong> / <strong>Ctrl+Alt+2</strong> / <strong>Ctrl+Alt+3</strong> / <strong>Ctrl+Alt+4</strong> focus the editor / the
+            terminal panel / the output pane / the custom panel, from anywhere on this page.
           </p>
           <div className="dialog-actions">
             <button type="button" onClick={() => setHelpOpen(false)}>

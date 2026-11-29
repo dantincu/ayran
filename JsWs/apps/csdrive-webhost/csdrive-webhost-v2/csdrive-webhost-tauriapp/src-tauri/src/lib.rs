@@ -412,6 +412,8 @@ pub fn run() {
             filen_cache::filen_cache_clear_items,
             app_state::get_window_state,
             app_state::set_window_state,
+            app_state::get_tab_state,
+            app_state::set_tab_state,
             picked_roots::root_guid,
             local_branch_commands::local_branches,
             local_branch_commands::local_branch_create,

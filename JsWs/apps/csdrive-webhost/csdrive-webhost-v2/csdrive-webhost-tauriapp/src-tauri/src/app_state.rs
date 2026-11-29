@@ -36,6 +36,13 @@ pub async fn ensure_schema(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         .execute(pool)
         .await?;
 
+    // State that belongs to one *tab* — not the window showing it, which can show many different tabs over
+    // its own lifetime, and not the whole app, which every window already shares via `app_state` above. Gone
+    // with the tab (`secondary_windows::delete_window_rows`/`close_tab_impl`/`delete_tab_group_impl`).
+    sqlx::query("CREATE TABLE IF NOT EXISTS tab_state (tab_guid TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (tab_guid, key))")
+        .execute(pool)
+        .await?;
+
     Ok(())
 }
 
@@ -127,6 +134,52 @@ pub async fn set_window_state(window: crate::window_host::CallerWindow, state: t
     let guid = crate::window_host::caller_guid(&window).ok_or("Only the windows of apps have a state of their own.")?;
     sqlx::query("INSERT INTO window_state (window_guid, key, value) VALUES (?1, ?2, ?3) ON CONFLICT(window_guid, key) DO UPDATE SET value = excluded.value")
         .bind(&guid)
+        .bind(&key)
+        .bind(&value)
+        .execute(&state.pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// What belongs to *this tab* and to no other — unlike `get_window_state`, which a window keeps for as long
+/// as it exists regardless of which tab it's currently showing (one window can show many different tabs
+/// over its own lifetime, switched with `activate_tab`). The tab is never trusted from the caller: it's
+/// resolved server-side from the *window's own currently-showing tab*
+/// (`SecondaryWindowsState::current_tab_of`) — the same already-established "derive identity from the real
+/// caller, never from anything a page supplies" rule `get_app_state`/`get_window_state` already follow for
+/// `app_id`/`window_guid`. Deleted with the tab (`secondary_windows.rs`'s `delete_window_rows`/
+/// `close_tab_impl`/`delete_tab_group_impl`), the identical "gone with its entry" lifecycle `window_state`
+/// already has, just one level more specific.
+#[tauri::command]
+pub async fn get_tab_state(
+    window: crate::window_host::CallerWindow,
+    state: tauri::State<'_, AppDbState>,
+    windows: tauri::State<'_, crate::secondary_windows::SecondaryWindowsState>,
+    key: String,
+) -> Result<Option<String>, String> {
+    let window_guid = crate::window_host::caller_guid(&window).ok_or("Only the windows of apps have a state of their own.")?;
+    let tab_guid = windows.current_tab_of(&window_guid).ok_or("This window hasn't registered a tab yet.")?;
+    sqlx::query_scalar("SELECT value FROM tab_state WHERE tab_guid = ?1 AND key = ?2")
+        .bind(&tab_guid)
+        .bind(&key)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn set_tab_state(
+    window: crate::window_host::CallerWindow,
+    state: tauri::State<'_, AppDbState>,
+    windows: tauri::State<'_, crate::secondary_windows::SecondaryWindowsState>,
+    key: String,
+    value: String,
+) -> Result<(), String> {
+    let window_guid = crate::window_host::caller_guid(&window).ok_or("Only the windows of apps have a state of their own.")?;
+    let tab_guid = windows.current_tab_of(&window_guid).ok_or("This window hasn't registered a tab yet.")?;
+    sqlx::query("INSERT INTO tab_state (tab_guid, key, value) VALUES (?1, ?2, ?3) ON CONFLICT(tab_guid, key) DO UPDATE SET value = excluded.value")
+        .bind(&tab_guid)
         .bind(&key)
         .bind(&value)
         .execute(&state.pool)
@@ -267,6 +320,55 @@ mod tests {
             assert_eq!(caller_app_id(&pool, Some("win-notes"), None).await.unwrap(), "system:notes");
             assert_eq!(caller_app_id(&pool, Some("win-notes"), Some("@filen/1/-/Book/001/n.md".to_string())).await.unwrap(), "@filen/1/-/Book/001/n.md");
             assert_eq!(caller_app_id(&pool, Some("win-1"), Some("elsewhere.html".to_string())).await.unwrap(), "qwer/index1.html", "an ordinary window keeps its own");
+        });
+    }
+
+    #[test]
+    fn tab_state_is_scoped_per_tab_and_upserts() {
+        tauri::async_runtime::block_on(async {
+            let pool = test_pool("tab-state").await;
+
+            sqlx::query("INSERT INTO tab_state (tab_guid, key, value) VALUES ('tab-a', 'code', '\"console.log(1)\"')")
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO tab_state (tab_guid, key, value) VALUES ('tab-b', 'code', '\"console.log(2)\"')")
+                .execute(&pool)
+                .await
+                .unwrap();
+
+            let a: Option<String> = sqlx::query_scalar("SELECT value FROM tab_state WHERE tab_guid = 'tab-a' AND key = 'code'")
+                .fetch_optional(&pool)
+                .await
+                .unwrap();
+            let b: Option<String> = sqlx::query_scalar("SELECT value FROM tab_state WHERE tab_guid = 'tab-b' AND key = 'code'")
+                .fetch_optional(&pool)
+                .await
+                .unwrap();
+            assert_eq!(a.as_deref(), Some("\"console.log(1)\""));
+            assert_eq!(b.as_deref(), Some("\"console.log(2)\""));
+
+            sqlx::query(
+                "INSERT INTO tab_state (tab_guid, key, value) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(tab_guid, key) DO UPDATE SET value = excluded.value",
+            )
+            .bind("tab-a")
+            .bind("code")
+            .bind("\"console.log(99)\"")
+            .execute(&pool)
+            .await
+            .unwrap();
+            let updated: Option<String> = sqlx::query_scalar("SELECT value FROM tab_state WHERE tab_guid = 'tab-a' AND key = 'code'")
+                .fetch_optional(&pool)
+                .await
+                .unwrap();
+            assert_eq!(updated.as_deref(), Some("\"console.log(99)\""));
+            // tab-b's own row is untouched by tab-a's own upsert.
+            let still_b: Option<String> = sqlx::query_scalar("SELECT value FROM tab_state WHERE tab_guid = 'tab-b' AND key = 'code'")
+                .fetch_optional(&pool)
+                .await
+                .unwrap();
+            assert_eq!(still_b.as_deref(), Some("\"console.log(2)\""));
         });
     }
 

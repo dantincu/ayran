@@ -1,0 +1,416 @@
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from 'react'
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from 'lucide-react'
+
+export type ColHidden = 'none' | 'left' | 'right'
+export type RowHidden = 'none' | 'top' | 'bottom'
+/** One of row mode's three dividers' own hidden state — `'left'`/`'right'` mean *that divider's own*
+ * left/right neighbor, never "the whole left/right half" the way grid mode's `ColHidden` does (row mode has
+ * no halves, only adjacent pairs). */
+export type DividerHidden = 'none' | 'left' | 'right'
+/** "An option for them all to sit on the same row... of course the resizing and toggling of panels has to
+ * be reimplemented for this mode" — `'grid'` is the original 2×2 layout, `'row'` is the new one. */
+export type LayoutMode = 'grid' | 'row'
+
+export interface GridModeState {
+  colHidden: ColHidden
+  rowHidden: RowHidden
+  colSplit: number
+  rowSplit: number
+}
+
+export interface RowModeState {
+  /** One entry per divider (between panel 0↔1, 1↔2, 2↔3). */
+  hidden: [DividerHidden, DividerHidden, DividerHidden]
+  /** One relative weight per panel (`topLeft`, `bottomLeft`, `topRight`, `bottomRight`, left to right in
+   * row mode — see the module doc for why that's the order). Not required to sum to anything in particular:
+   * they're plain CSS `fr` weights, relative only to each other. */
+  weights: [number, number, number, number]
+}
+
+export interface FourPanelLayoutState {
+  mode: LayoutMode
+  grid: GridModeState
+  row: RowModeState
+}
+
+/** What `JsPlaygroundApp.tsx` exposes as `jsPlayground.layout` — "all actions performed by this app should
+ * be available as api on the jsPlayground object," asked for directly. Both `grid` and `row` are always
+ * present regardless of which `mode` is actually showing, so a script can pre-configure the *other* mode's
+ * layout before ever switching to it. */
+export interface FourPanelGridHandle {
+  getMode(): LayoutMode
+  setMode(mode: LayoutMode): void
+  /** Everything at once — what `JsPlaygroundApp.tsx` persists under one `tab_state` key. */
+  getFullState(): FourPanelLayoutState
+  grid: {
+    getState(): GridModeState
+    setColumnHidden(value: ColHidden): void
+    setRowHidden(value: RowHidden): void
+    setColumnSplit(fraction: number): void
+    setRowSplit(fraction: number): void
+    pressLeftArrow(): void
+    pressRightArrow(): void
+    pressUpArrow(): void
+    pressDownArrow(): void
+  }
+  row: {
+    getState(): RowModeState
+    setWeights(weights: [number, number, number, number]): void
+    setDividerHidden(divider: 0 | 1 | 2, value: DividerHidden): void
+    pressLeftArrow(divider: 0 | 1 | 2): void
+    pressRightArrow(divider: 0 | 1 | 2): void
+  }
+}
+
+interface FourPanelGridProps {
+  topLeft: ReactNode
+  topRight: ReactNode
+  bottomLeft: ReactNode
+  bottomRight: ReactNode
+  /** Restores a previously-persisted layout (`JsPlaygroundApp.tsx` loads it before this ever mounts) —
+   * used only in each piece of state's own lazy initializer, never read again after that. */
+  initial?: FourPanelLayoutState
+  /** Fired a moment after *any* layout state actually changes (mode, a resize, a collapse/restore) — not
+   * given the new state directly; the caller reads it back with `getFullState()` the instant this fires,
+   * which is always safe here (see the module doc's own note on why this is a `useEffect`, not a callback
+   * threaded through every single setter). */
+  onChange?: () => void
+}
+
+/** "Let's make it 20px" (down from the original 40px) — both axes in grid mode, and every divider in row
+ * mode. Each arrow button is now sized to exactly match (`ARROW_SIZE`, below) — "their size will now be
+ * equal to the width of the strips," asked for directly. Row mode's own dividers need no further change for
+ * this: a divider's own two buttons stack *vertically* inside it (`.js-playground-strip-row-divider`'s
+ * `flex-direction: column`), so a 20px-wide button fits a 20px-wide strip exactly, with no competition for
+ * space on that axis. Grid mode's cluster is the one place that needed real rearranging — see its own
+ * comment below. */
+const STRIP = 20
+/** Each arrow button is now exactly as wide/tall as the strip itself. */
+const ARROW_SIZE = STRIP
+const MIN_SPLIT = 0.1
+const MAX_SPLIT = 0.9
+/** A row-mode weight is never let through zero or negative by dragging — same spirit as grid mode's split
+ * clamp, just in weight-space instead of fraction-space (weights aren't required to sum to 1, so there's no
+ * equivalent upper bound to enforce). */
+const MIN_WEIGHT = 0.1
+
+function clampFraction(n: number): number {
+  if (!Number.isFinite(n)) return 0.5
+  return Math.max(MIN_SPLIT, Math.min(MAX_SPLIT, n))
+}
+
+/** The same cyclical 3-state toggle for every axis this component has — grid mode's column/row axes *and*
+ * row mode's three independent dividers all share this one function. "When all 4 panels are visible, the
+ * left arrow collapses the 2 left panels... then pressing on opposing arrows brings those back; pressing on
+ * the same arrow again collapses the panels on the opposite side," asked for directly, word for word:
+ * - nothing collapsed yet → collapse `pressed` (the side whose arrow was just clicked).
+ * - `opposite` is the side currently collapsed → this is "the opposing arrow": restore both.
+ * - `pressed` is the side currently collapsed → this is "the same arrow again": collapse the *other* side
+ *   instead.
+ *
+ * In row mode this is scoped to one divider's own two immediate neighbors rather than a whole half of the
+ * grid — there's no "half" in a single row the way there was in a 2×2 grid's own rows/columns, so the same
+ * rule is applied to the smallest unit that still makes sense: a pair. */
+function toggleHidden<T extends string>(hidden: T | 'none', pressed: T, opposite: T): T | 'none' {
+  if (hidden === opposite) return 'none'
+  if (hidden === pressed) return opposite
+  return pressed
+}
+
+/** Row mode's own panel order, left to right: `topLeft`, `bottomLeft`, `topRight`, `bottomRight` — a plain,
+ * deterministic choice (nothing about the names themselves implies an order once there's no longer a 2×2
+ * grid to read them from); documented once, here, rather than left to be reverse-engineered from the JSX. */
+const ROW_ORDER: Array<'topLeft' | 'bottomLeft' | 'topRight' | 'bottomRight'> = ['topLeft', 'bottomLeft', 'topRight', 'bottomRight']
+
+function rowPanelVisible(index: 0 | 1 | 2 | 3, hidden: readonly [DividerHidden, DividerHidden, DividerHidden]): boolean {
+  if (index === 0) return hidden[0] !== 'left'
+  if (index === 3) return hidden[2] !== 'right'
+  if (index === 1) return hidden[0] !== 'right' && hidden[1] !== 'left'
+  return hidden[1] !== 'right' && hidden[2] !== 'left'
+}
+
+/** The 4-panel layout — "now that we have 4 panels let's add horizontal and vertical space between them,"
+ * and, later, "let's add an option for them all to sit on the same row... of course the resizing and
+ * toggling of panels has to be reimplemented for this mode." Two modes, one component: **grid** (the
+ * original 2×2, with a vertical and a horizontal strip crossing at the center, a single cluster there
+ * holding all four arrows) and **row** (all 4 panels side by side in one row, 3 independent dividers, each
+ * with its own left/right arrow pair). Kept as one component, not two, specifically so the four panel
+ * *contents* (`topLeft`/`topRight`/`bottomLeft`/`bottomRight` — the JS editor, the terminal, the output
+ * pane, the custom panel) are the exact same mounted React elements regardless of mode: switching modes
+ * only ever changes a `style` object's `gridColumn`/`gridRow` values on each cell's own wrapper, never
+ * unmounts and remounts the cell's actual children — so Monaco's buffer, the terminal's own grid content
+ * and everything else inside them survive a mode switch untouched. Only the *strips* (dividers + arrows,
+ * which hold no state worth preserving) are structurally different between the two and swapped outright. */
+const FourPanelGrid = forwardRef<FourPanelGridHandle, FourPanelGridProps>(function FourPanelGrid({ topLeft, topRight, bottomLeft, bottomRight, initial, onChange }, ref) {
+  const [mode, setModeState] = useState<LayoutMode>(initial?.mode ?? 'grid')
+  const [colHidden, setColHiddenState] = useState<ColHidden>(initial?.grid?.colHidden ?? 'none')
+  const [rowHidden, setRowHiddenState] = useState<RowHidden>(initial?.grid?.rowHidden ?? 'none')
+  const [colSplit, setColSplitState] = useState(initial?.grid?.colSplit ?? 0.5)
+  const [rowSplit, setRowSplitState] = useState(initial?.grid?.rowSplit ?? 0.5)
+  const [rowModeHidden, setRowModeHiddenState] = useState<[DividerHidden, DividerHidden, DividerHidden]>(initial?.row?.hidden ?? ['none', 'none', 'none'])
+  const [weights, setWeightsState] = useState<[number, number, number, number]>(initial?.row?.weights ?? [1, 1, 1, 1])
+  const containerRef = useRef<HTMLDivElement | null>(null)
+
+  // The same "ref mirrors state so a function can stay stable" pattern this file's own earlier version
+  // already used — every exposed method reads *current* values through these, so none of them (and so
+  // `useImperativeHandle`'s own returned object) ever has to be rebuilt when state changes.
+  const modeRef = useRef(mode)
+  const colHiddenRef = useRef(colHidden)
+  const rowHiddenRef = useRef(rowHidden)
+  const colSplitRef = useRef(colSplit)
+  const rowSplitRef = useRef(rowSplit)
+  const rowModeHiddenRef = useRef(rowModeHidden)
+  const weightsRef = useRef(weights)
+  const onChangeRef = useRef(onChange)
+  modeRef.current = mode
+  colHiddenRef.current = colHidden
+  rowHiddenRef.current = rowHidden
+  colSplitRef.current = colSplit
+  rowSplitRef.current = rowSplit
+  rowModeHiddenRef.current = rowModeHidden
+  weightsRef.current = weights
+  onChangeRef.current = onChange
+
+  // Fires once after *any* of this component's own layout state has actually changed and re-rendered — not
+  // threaded as an explicit new-value argument through every single setter below, because by the time this
+  // effect runs, every one of the refs above has already been updated (the plain assignments happen during
+  // render, which always completes before an effect from that same render fires) — so `getFullState()`,
+  // called from inside the `onChange` handler itself, is always reading fresh data, never a value from
+  // before the state update that triggered it.
+  useEffect(() => {
+    onChangeRef.current?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, colHidden, rowHidden, colSplit, rowSplit, rowModeHidden, weights])
+
+  const setMode = useCallback((value: LayoutMode) => setModeState(value), [])
+  const setColumnHidden = useCallback((value: ColHidden) => setColHiddenState(value), [])
+  const setRowHidden = useCallback((value: RowHidden) => setRowHiddenState(value), [])
+  const setColumnSplit = useCallback((fraction: number) => setColSplitState(clampFraction(fraction)), [])
+  const setRowSplit = useCallback((fraction: number) => setRowSplitState(clampFraction(fraction)), [])
+  const pressLeftArrow = useCallback(() => setColHiddenState((h) => toggleHidden(h, 'left', 'right')), [])
+  const pressRightArrow = useCallback(() => setColHiddenState((h) => toggleHidden(h, 'right', 'left')), [])
+  const pressUpArrow = useCallback(() => setRowHiddenState((h) => toggleHidden(h, 'top', 'bottom')), [])
+  const pressDownArrow = useCallback(() => setRowHiddenState((h) => toggleHidden(h, 'bottom', 'top')), [])
+
+  const setWeights = useCallback((value: [number, number, number, number]) => setWeightsState(value.map((w) => Math.max(MIN_WEIGHT, w)) as [number, number, number, number]), [])
+  const setDividerHidden = useCallback((divider: 0 | 1 | 2, value: DividerHidden) => {
+    setRowModeHiddenState((prev) => {
+      const next = [...prev] as [DividerHidden, DividerHidden, DividerHidden]
+      next[divider] = value
+      return next
+    })
+  }, [])
+  const pressRowLeftArrow = useCallback((divider: 0 | 1 | 2) => {
+    setRowModeHiddenState((prev) => {
+      const next = [...prev] as [DividerHidden, DividerHidden, DividerHidden]
+      next[divider] = toggleHidden(prev[divider], 'left', 'right')
+      return next
+    })
+  }, [])
+  const pressRowRightArrow = useCallback((divider: 0 | 1 | 2) => {
+    setRowModeHiddenState((prev) => {
+      const next = [...prev] as [DividerHidden, DividerHidden, DividerHidden]
+      next[divider] = toggleHidden(prev[divider], 'right', 'left')
+      return next
+    })
+  }, [])
+
+  const getGridState = useCallback((): GridModeState => ({ colHidden: colHiddenRef.current, rowHidden: rowHiddenRef.current, colSplit: colSplitRef.current, rowSplit: rowSplitRef.current }), [])
+  const getRowState = useCallback((): RowModeState => ({ hidden: rowModeHiddenRef.current, weights: weightsRef.current }), [])
+  const getMode = useCallback(() => modeRef.current, [])
+  const getFullState = useCallback((): FourPanelLayoutState => ({ mode: modeRef.current, grid: getGridState(), row: getRowState() }), [getGridState, getRowState])
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      getMode,
+      setMode,
+      getFullState,
+      grid: { getState: getGridState, setColumnHidden, setRowHidden, setColumnSplit, setRowSplit, pressLeftArrow, pressRightArrow, pressUpArrow, pressDownArrow },
+      row: { getState: getRowState, setWeights, setDividerHidden, pressLeftArrow: pressRowLeftArrow, pressRightArrow: pressRowRightArrow },
+    }),
+    [getMode, setMode, getFullState, getGridState, setColumnHidden, setRowHidden, setColumnSplit, setRowSplit, pressLeftArrow, pressRightArrow, pressUpArrow, pressDownArrow, getRowState, setWeights, setDividerHidden, pressRowLeftArrow, pressRowRightArrow],
+  )
+
+  // ── Dragging (both modes) ────────────────────────────────────────────────────────────────────────────
+  // Grid mode: a drag directly computes an absolute fraction from the pointer's own position. Row mode: a
+  // drag transfers *weight* between the two panels next to the dragged divider, computed from how far the
+  // pointer has moved since the drag began (not an absolute position — there's no single "fraction" for a
+  // weight-based layout the way there is for grid mode's 0–1 splits).
+  const dragKindRef = useRef<'col' | 'row' | null>(null)
+  const dragDividerRef = useRef<0 | 1 | 2 | null>(null)
+  const dragStartRef = useRef<{ x: number; weights: [number, number, number, number] } | null>(null)
+
+  const beginGridDrag = useCallback((e: ReactPointerEvent<HTMLDivElement>, kind: 'col' | 'row') => {
+    if ((e.target as HTMLElement).closest('.js-playground-strip-arrow')) return
+    if (kind === 'col' && colHiddenRef.current !== 'none') return
+    if (kind === 'row' && rowHiddenRef.current !== 'none') return
+    dragKindRef.current = kind
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }, [])
+  const onVerticalPointerDown = useCallback((e: ReactPointerEvent<HTMLDivElement>) => beginGridDrag(e, 'col'), [beginGridDrag])
+  const onHorizontalPointerDown = useCallback((e: ReactPointerEvent<HTMLDivElement>) => beginGridDrag(e, 'row'), [beginGridDrag])
+  const onGridStripPointerMove = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const kind = dragKindRef.current
+      const rect = containerRef.current?.getBoundingClientRect()
+      if (!kind || !rect) return
+      if (kind === 'col') {
+        const usable = rect.width - STRIP
+        if (usable > 0) setColumnSplit((e.clientX - rect.left - STRIP / 2) / usable)
+      } else {
+        const usable = rect.height - STRIP
+        if (usable > 0) setRowSplit((e.clientY - rect.top - STRIP / 2) / usable)
+      }
+    },
+    [setColumnSplit, setRowSplit],
+  )
+  const onGridStripPointerUp = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    dragKindRef.current = null
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    } catch {
+      /* already released, e.g. if the pointer never actually captured */
+    }
+  }, [])
+
+  const onRowStripPointerDown = useCallback((e: ReactPointerEvent<HTMLDivElement>, divider: 0 | 1 | 2) => {
+    if ((e.target as HTMLElement).closest('.js-playground-strip-arrow')) return
+    const h = rowModeHiddenRef.current
+    if (!rowPanelVisible(divider, h) || !rowPanelVisible((divider + 1) as 0 | 1 | 2 | 3, h)) return
+    dragDividerRef.current = divider
+    dragStartRef.current = { x: e.clientX, weights: weightsRef.current }
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }, [])
+  const onRowStripPointerMove = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const divider = dragDividerRef.current
+      const start = dragStartRef.current
+      const rect = containerRef.current?.getBoundingClientRect()
+      if (divider === null || !start || !rect) return
+      const totalAvailablePx = rect.width - 3 * STRIP
+      if (totalAvailablePx <= 0) return
+      const visible = [0, 1, 2, 3].filter((i) => rowPanelVisible(i as 0 | 1 | 2 | 3, rowModeHiddenRef.current))
+      const totalWeight = visible.reduce((sum, i) => sum + start.weights[i], 0)
+      if (totalWeight <= 0) return
+      const pxPerWeight = totalAvailablePx / totalWeight
+      const weightDelta = (e.clientX - start.x) / pxPerWeight
+      const next = [...start.weights] as [number, number, number, number]
+      next[divider] = Math.max(MIN_WEIGHT, start.weights[divider] + weightDelta)
+      next[divider + 1] = Math.max(MIN_WEIGHT, start.weights[divider + 1] - weightDelta)
+      setWeightsState(next)
+    },
+    [],
+  )
+  const onRowStripPointerUp = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    dragDividerRef.current = null
+    dragStartRef.current = null
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    } catch {
+      /* already released */
+    }
+  }, [])
+
+  // ── Rendering ────────────────────────────────────────────────────────────────────────────────────────
+  const leftFr = colHidden === 'left' ? 0 : colSplit
+  const rightFr = colHidden === 'right' ? 0 : 1 - colSplit
+  const topFr = rowHidden === 'top' ? 0 : rowSplit
+  const bottomFr = rowHidden === 'bottom' ? 0 : 1 - rowSplit
+  const rowFrs = ROW_ORDER.map((_, i) => (rowPanelVisible(i as 0 | 1 | 2 | 3, rowModeHidden) ? weights[i] : 0))
+
+  const containerStyle: CSSProperties =
+    mode === 'grid'
+      ? { gridTemplateColumns: `${leftFr}fr ${STRIP}px ${rightFr}fr`, gridTemplateRows: `${topFr}fr ${STRIP}px ${bottomFr}fr` }
+      : { gridTemplateColumns: `${rowFrs[0]}fr ${STRIP}px ${rowFrs[1]}fr ${STRIP}px ${rowFrs[2]}fr ${STRIP}px ${rowFrs[3]}fr`, gridTemplateRows: '1fr' }
+
+  const panels: Record<'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight', ReactNode> = { topLeft, topRight, bottomLeft, bottomRight }
+  const gridCellStyle: Record<'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight', CSSProperties> = {
+    topLeft: { gridColumn: 1, gridRow: 1 },
+    topRight: { gridColumn: 3, gridRow: 1 },
+    bottomLeft: { gridColumn: 1, gridRow: 3 },
+    bottomRight: { gridColumn: 3, gridRow: 3 },
+  }
+  const rowCellStyle: Record<'topLeft' | 'bottomLeft' | 'topRight' | 'bottomRight', CSSProperties> = {
+    topLeft: { gridColumn: 1, gridRow: 1 },
+    bottomLeft: { gridColumn: 3, gridRow: 1 },
+    topRight: { gridColumn: 5, gridRow: 1 },
+    bottomRight: { gridColumn: 7, gridRow: 1 },
+  }
+
+  const vertical = (gridRow: number) => (
+    <div className="js-playground-strip js-playground-strip-vertical" style={{ gridColumn: 2, gridRow }} onPointerDown={onVerticalPointerDown} onPointerMove={onGridStripPointerMove} onPointerUp={onGridStripPointerUp} />
+  )
+  const horizontal = (gridColumn: number) => (
+    <div className="js-playground-strip js-playground-strip-horizontal" style={{ gridColumn, gridRow: 2 }} onPointerDown={onHorizontalPointerDown} onPointerMove={onGridStripPointerMove} onPointerUp={onGridStripPointerUp} />
+  )
+
+  return (
+    <div ref={containerRef} className="js-playground-grid" style={containerStyle}>
+      {(['topLeft', 'topRight', 'bottomLeft', 'bottomRight'] as const).map((which) => (
+        <div key={which} className="js-playground-grid-cell" style={mode === 'grid' ? gridCellStyle[which] : rowCellStyle[which]}>
+          {panels[which]}
+        </div>
+      ))}
+
+      {mode === 'grid' ? (
+        <>
+          {vertical(1)}
+          {vertical(3)}
+          {horizontal(1)}
+          {horizontal(3)}
+          {/* The one cell neither axis's own collapse ever hides — both strips' arrows live here together.
+              Its own grid *track* (column 2 / row 2) is still exactly STRIP×STRIP, shared with the plain
+              vertical/horizontal segments above — but a 20×20 track can no longer fit four 20×20 buttons
+              side by side, which is exactly what "rearrange... accordingly" asks for: the cluster's own box
+              is now explicitly 2×ARROW_SIZE in each dimension (centered over its nominal track via
+              `.js-playground-strip-cluster`'s own `justify-self`/`align-self: center` in CSS), so it
+              visually overflows its 20×20 grid cell by ARROW_SIZE/2 on every side — a small, symmetric
+              bleed into all four neighboring panels/strips at the one dead-center point, the common
+              "a floating control cluster is bigger than the thin dividers around it" shape. */}
+          <div
+            className="js-playground-strip js-playground-strip-cluster"
+            style={{ gridColumn: 2, gridRow: 2, width: ARROW_SIZE * 2, height: ARROW_SIZE * 2 }}
+            onPointerDown={onVerticalPointerDown}
+            onPointerMove={onGridStripPointerMove}
+            onPointerUp={onGridStripPointerUp}
+          >
+            <button type="button" className="js-playground-strip-arrow" title="Collapse or restore the top panels" aria-label="Collapse or restore the top panels" onClick={pressUpArrow}>
+              <ChevronUp size={12} aria-hidden="true" />
+            </button>
+            <button type="button" className="js-playground-strip-arrow" title="Collapse or restore the left panels" aria-label="Collapse or restore the left panels" onClick={pressLeftArrow}>
+              <ChevronLeft size={12} aria-hidden="true" />
+            </button>
+            <button type="button" className="js-playground-strip-arrow" title="Collapse or restore the right panels" aria-label="Collapse or restore the right panels" onClick={pressRightArrow}>
+              <ChevronRight size={12} aria-hidden="true" />
+            </button>
+            <button type="button" className="js-playground-strip-arrow" title="Collapse or restore the bottom panels" aria-label="Collapse or restore the bottom panels" onClick={pressDownArrow}>
+              <ChevronDown size={12} aria-hidden="true" />
+            </button>
+          </div>
+        </>
+      ) : (
+        ([0, 1, 2] as const).map((divider) => (
+          <div
+            key={divider}
+            className="js-playground-strip js-playground-strip-row-divider"
+            style={{ gridColumn: divider * 2 + 2, gridRow: 1 }}
+            onPointerDown={(e) => onRowStripPointerDown(e, divider)}
+            onPointerMove={onRowStripPointerMove}
+            onPointerUp={onRowStripPointerUp}
+          >
+            <button type="button" className="js-playground-strip-arrow" title="Collapse or restore the panel to the left" aria-label="Collapse or restore the panel to the left" onClick={() => pressRowLeftArrow(divider)}>
+              <ChevronLeft size={12} aria-hidden="true" />
+            </button>
+            <button type="button" className="js-playground-strip-arrow" title="Collapse or restore the panel to the right" aria-label="Collapse or restore the panel to the right" onClick={() => pressRowRightArrow(divider)}>
+              <ChevronRight size={12} aria-hidden="true" />
+            </button>
+          </div>
+        ))
+      )}
+    </div>
+  )
+})
+
+export default FourPanelGrid

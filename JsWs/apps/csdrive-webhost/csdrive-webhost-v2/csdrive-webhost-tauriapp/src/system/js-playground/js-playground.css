@@ -42,10 +42,6 @@
   flex-direction: column;
 }
 
-.js-playground-editor-pane {
-  border-right: 1px solid var(--border);
-}
-
 .js-playground-output-pane {
   background: var(--panel-bg);
 }
@@ -114,10 +110,6 @@
 .js-playground-profile-name:focus {
   border-color: var(--border);
   background: var(--bg);
-}
-
-.js-playground-profile-pane {
-  border-right: none;
 }
 
 /* The starred ("runs automatically on open") profile's own button in `ProfilesModal.tsx` — an SVG
@@ -227,43 +219,6 @@
   color: var(--muted);
 }
 
-/* Side by side needs real width for both the editor and the output to be usable — under that, stack them
-   instead, the same "give each its own line" idea `.window-item`'s own narrow-window rule already uses. */
-@media (max-width: 700px) {
-  .js-playground-panes {
-    flex-direction: column;
-  }
-
-  .js-playground-editor-pane {
-    border-right: none;
-    border-bottom: 1px solid var(--border);
-  }
-}
-
-/* The JS editor and the terminal panel (below), stacked inside the one editor-pane column — "below the js
-   code editor, let's add a plain code editor..." asked for directly. The editor keeps most of the height;
-   the terminal gets a smaller, minimum-guaranteed share and scrolls on its own once its grid (resized by the
-   running code) outgrows it. */
-.js-playground-editor-pane {
-  display: flex;
-  flex-direction: column;
-}
-
-.js-playground-js-editor-wrap {
-  flex: 1 1 60%;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.js-playground-term-wrap {
-  flex: 1 1 40%;
-  min-height: 120px;
-  overflow: auto;
-  border-top: 1px solid var(--border);
-  background: var(--panel-bg);
-}
-
 /* The "fully controllable... the flexibility a terminal does" panel (`TerminalPanel.tsx`) — a plain grid of
    independently colorable character cells, a caret and a selection, none of it animated or interpreted by
    this app itself beyond what the running code explicitly sets. `1ch` column widths, used for every
@@ -272,6 +227,7 @@
   padding: 8px;
   outline: none;
   cursor: text;
+  background: var(--panel-bg);
 }
 
 .js-playground-term:focus-visible {
@@ -360,4 +316,122 @@
   font: inherit;
   white-space: pre-wrap;
   margin: 0;
+}
+
+/* The 4-panel layout (`FourPanelGrid.tsx`) — "now that we have 4 panels let's add horizontal and vertical
+   space between them," asked for directly. A 3×3 CSS grid: the four panels sit at the corners, a 40px
+   vertical strip (two segments, top and bottom of the middle column) and a 40px horizontal strip (two
+   segments, left and right of the middle row) separate them, and the one center cell — never hidden by
+   either axis collapsing, since it's neither the left/right column nor the top/bottom row — holds all four
+   arrows together. */
+.js-playground-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+}
+
+.js-playground-grid-cell {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.js-playground-strip {
+  background: var(--panel-bg);
+  touch-action: none;
+}
+
+.js-playground-strip-vertical {
+  cursor: col-resize;
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+}
+
+.js-playground-strip-horizontal {
+  cursor: row-resize;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+/* Its own grid-area (column 2 / row 2) is still a plain STRIP×STRIP track, shared with the vertical strip's
+   two plain segments above/below it — but it needs room for four ARROW_SIZE buttons in a 2×2, which a
+   20px-wide track alone can no longer hold. `justify-self`/`align-self: center` centers its own, explicitly
+   *larger* box (set inline, `FourPanelGrid.tsx`: `2 * ARROW_SIZE` each dimension) within that smaller track
+   — the box simply overflows the track symmetrically on every side, the one place this layout deliberately
+   lets a strip's own visual footprint exceed its grid-area. */
+.js-playground-strip-cluster {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  place-items: center;
+  justify-self: center;
+  align-self: center;
+  border: 1px solid var(--border);
+  cursor: default;
+}
+
+.js-playground-strip-arrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.js-playground-strip-arrow:hover {
+  background: var(--row-hover);
+  color: var(--fg);
+}
+
+/* Row mode's own divider strips (`FourPanelGrid.tsx`, "let's add an option for them all to sit on the same
+   row") — the vertical counterpart of `.js-playground-strip-vertical` above, but each carries its own pair
+   of arrows (left/right, never up/down: a row has no "half" to collapse, only the one neighbor on each
+   side) rather than sharing one cluster the way grid mode's crossing point does — there's no crossing point
+   in a single row of panels, so every divider gets its own pair, stacked vertically and centered in the
+   strip's own height. */
+.js-playground-strip-row-divider {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: col-resize;
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+}
+
+/* The fourth, "fully customizable by the user-provided js code" panel — a plain, persistent DOM node
+   (`JsPlaygroundApp.tsx`'s own module-level `customPanelRoot`), never recreated by React: this wrapper only
+   ever gets a `ref` callback, never JSX children, so React's reconciler never touches what's actually
+   inside it. */
+.js-playground-custom-panel-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.js-playground-custom-panel-root {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px;
+  outline: none;
+  background: var(--panel-bg);
+}
+
+.js-playground-custom-panel-root:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.js-playground-custom-panel-empty {
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
 }

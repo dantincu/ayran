@@ -1115,6 +1115,9 @@ async fn delete_window_rows(pool: &SqlitePool, guid: &str) -> Vec<String> {
     for g in tab_guids.iter().chain(group_guids.iter()) {
         let _ = sqlx::query("DELETE FROM window_tags WHERE guid = ?1").bind(g).execute(pool).await;
     }
+    for tab_guid in &tab_guids {
+        let _ = sqlx::query("DELETE FROM tab_state WHERE tab_guid = ?1").bind(tab_guid).execute(pool).await;
+    }
 
     let _ = sqlx::query("DELETE FROM secondary_windows WHERE guid = ?1").bind(guid).execute(pool).await;
     let _ = sqlx::query("DELETE FROM window_tags WHERE guid = ?1").bind(guid).execute(pool).await;
@@ -2691,6 +2694,9 @@ async fn delete_tab_group_impl(pool: &SqlitePool, group_guid: &str) -> Result<(S
     for guid in tab_guids.iter().map(String::as_str).chain(std::iter::once(group_guid)) {
         sqlx::query("DELETE FROM window_tags WHERE guid = ?1").bind(guid).execute(pool).await.map_err(|e| e.to_string())?;
     }
+    for tab_guid in &tab_guids {
+        sqlx::query("DELETE FROM tab_state WHERE tab_guid = ?1").bind(tab_guid).execute(pool).await.map_err(|e| e.to_string())?;
+    }
     sqlx::query("DELETE FROM tabs WHERE group_guid = ?1").bind(group_guid).execute(pool).await.map_err(|e| e.to_string())?;
     sqlx::query("DELETE FROM tab_groups WHERE guid = ?1").bind(group_guid).execute(pool).await.map_err(|e| e.to_string())?;
     Ok((window_guid, tab_guids))
@@ -2731,6 +2737,7 @@ async fn close_tab_impl(pool: &SqlitePool, tab_guid: &str) -> Result<String, Str
     let window_guid = window_guid.ok_or_else(|| "Tab not found.".to_string())?;
 
     sqlx::query("DELETE FROM window_tags WHERE guid = ?1").bind(tab_guid).execute(pool).await.map_err(|e| e.to_string())?;
+    sqlx::query("DELETE FROM tab_state WHERE tab_guid = ?1").bind(tab_guid).execute(pool).await.map_err(|e| e.to_string())?;
     sqlx::query("DELETE FROM tabs WHERE guid = ?1").bind(tab_guid).execute(pool).await.map_err(|e| e.to_string())?;
     Ok(window_guid)
 }
@@ -2842,7 +2849,11 @@ mod tests {
     async fn test_pool(name: &str) -> SqlitePool {
         let dir = std::env::temp_dir().join(format!("csdrive-secondary-windows-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        init_db(&dir).await.unwrap()
+        let pool = init_db(&dir).await.unwrap();
+        // `tab_state`/`window_state` are `app_state.rs`'s own tables, created separately at real startup —
+        // needed here too now that closing a tab/group also clears its own `tab_state` rows.
+        crate::app_state::ensure_schema(&pool).await.unwrap();
+        pool
     }
 
     async fn insert_window(pool: &SqlitePool, guid: &str, relative_path: &str) {
@@ -3645,9 +3656,9 @@ mod tests {
             // "show" persists as `0`, distinct from "never touched" (`NULL`, which follows autohide).
             crate::top_bar::set_hidden(&pool, &tab.tab_guid, true).await.unwrap();
             crate::top_bar::set_hidden(&pool, &tab.tab_guid, false).await.unwrap();
-            // `global_settings` is `app_state`'s table, not `secondary_windows`' own — in the real app
-            // both modules' `init_db` run against the same pool at startup; here it's made by hand.
-            sqlx::query("CREATE TABLE global_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)").execute(&pool).await.unwrap();
+            // `global_settings` is `app_state`'s own table, not `secondary_windows`' — `test_pool` already
+            // creates it (via `app_state::ensure_schema`, the same call the real app makes at startup
+            // alongside this module's own `init_db`), so this only needs to insert into it.
             sqlx::query("INSERT INTO global_settings (key, value) VALUES ('topBar.autohide', '0')").execute(&pool).await.unwrap();
             assert!(!crate::top_bar::hidden(&pool, &tab.tab_guid).await);
 

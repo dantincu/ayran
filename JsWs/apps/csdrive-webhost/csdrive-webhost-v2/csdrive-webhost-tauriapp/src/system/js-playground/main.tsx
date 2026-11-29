@@ -8,17 +8,22 @@ import { initWindowTab, onTabNavigate } from '../../lib/secondaryWindows'
 import { applyCodeSnippets } from '../../lib/codeSnippets'
 import { initAppearance } from '../../lib/appearance'
 
-/** The JS Playground system app's own bootstrap — see CLAUDE.md's "JS Playground". Unlike Notes or the
- * pdf-viewer, this page has exactly one view and nothing to navigate to within it, so `tab-navigate`
- * (another window switching this same tab, or this one reloading) only ever means "reapply whatever code
- * snippets this load brought" — there's no place/resource of its own to restore. */
+/** The JS Playground system app's own bootstrap — see CLAUDE.md's "JS Playground". This page has exactly
+ * one *view*, but now (unlike when this comment was first written) it does have real **per-tab** data worth
+ * restoring — the code, the active profile, the panel layout, all now persisted under the window's own
+ * *currently-showing tab*, not shared globally (see `lib/tabState.ts`, `JsPlaygroundApp.tsx`'s own
+ * `CODE_KEY`/`LAYOUT_KEY`). Switching to a *different* tab of the same window (the admin's own "new tab"/
+ * "clone tab" on this window can make more than one, each independently configured) means the window's
+ * `current_tab_of` changes, so `getTabState`/`setTabState` would start reaching a different tab's own rows
+ * — a plain `location.reload()` is the simplest, correct way to pick that up: it reruns `JsPlaygroundApp`'s
+ * whole mount sequence, which loads whichever tab is now current, fresh. */
 function Root() {
   const [ready, setReady] = useState(false)
 
   useEffect(() => {
     let cancelled = false
-    onTabNavigate((tab) => {
-      applyCodeSnippets(tab.codeSnippets ?? [])
+    onTabNavigate(() => {
+      location.reload()
     }).then(() => {
       if (cancelled) return
       initWindowTab(1, location.href).then((tab) => {

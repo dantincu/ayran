@@ -106,6 +106,8 @@
     "allow-filen-cache-clear-items",
     "allow-get-window-state",
     "allow-set-window-state",
+    "allow-get-tab-state",
+    "allow-set-tab-state",
     "allow-root-guid",
     "allow-local-branches",
     "allow-local-branch-create",
