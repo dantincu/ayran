@@ -79,15 +79,14 @@ interface FourPanelGridProps {
 }
 
 /** "Let's make it 20px" (down from the original 40px) — both axes in grid mode, and every divider in row
- * mode. Each arrow button is now sized to exactly match (`ARROW_SIZE`, below) — "their size will now be
- * equal to the width of the strips," asked for directly. Row mode's own dividers need no further change for
- * this: a divider's own two buttons stack *vertically* inside it (`.js-playground-strip-row-divider`'s
- * `flex-direction: column`), so a 20px-wide button fits a 20px-wide strip exactly, with no competition for
- * space on that axis. Grid mode's cluster is the one place that needed real rearranging — see its own
- * comment below. */
+ * mode. Each arrow button is sized to exactly match in CSS (`.js-playground-strip-arrow`, 20×20) — "their
+ * size will now be equal to the width of the strips," asked for directly — and each now lives on its own
+ * plain strip segment rather than sharing one cluster, so none of them ever extends past that segment's own
+ * bounds (see the grid-mode render below). Row mode's own dividers needed no change for this: a divider's
+ * own two buttons stack *vertically* inside it (`.js-playground-strip-row-divider`'s `flex-direction:
+ * column`), so a 20px-wide button fits a 20px-wide strip exactly, with no competition for space on that
+ * axis. */
 const STRIP = 20
-/** Each arrow button is now exactly as wide/tall as the strip itself. */
-const ARROW_SIZE = STRIP
 const MIN_SPLIT = 0.1
 const MAX_SPLIT = 0.9
 /** A row-mode weight is never let through zero or negative by dragging — same spirit as grid mode's split
@@ -339,11 +338,15 @@ const FourPanelGrid = forwardRef<FourPanelGridHandle, FourPanelGridProps>(functi
     bottomRight: { gridColumn: 7, gridRow: 1 },
   }
 
-  const vertical = (gridRow: number) => (
-    <div className="js-playground-strip js-playground-strip-vertical" style={{ gridColumn: 2, gridRow }} onPointerDown={onVerticalPointerDown} onPointerMove={onGridStripPointerMove} onPointerUp={onGridStripPointerUp} />
+  const vertical = (gridRow: number, button?: ReactNode) => (
+    <div className="js-playground-strip js-playground-strip-vertical" style={{ gridColumn: 2, gridRow }} onPointerDown={onVerticalPointerDown} onPointerMove={onGridStripPointerMove} onPointerUp={onGridStripPointerUp}>
+      {button}
+    </div>
   )
-  const horizontal = (gridColumn: number) => (
-    <div className="js-playground-strip js-playground-strip-horizontal" style={{ gridColumn, gridRow: 2 }} onPointerDown={onHorizontalPointerDown} onPointerMove={onGridStripPointerMove} onPointerUp={onGridStripPointerUp} />
+  const horizontal = (gridColumn: number, button?: ReactNode) => (
+    <div className="js-playground-strip js-playground-strip-horizontal" style={{ gridColumn, gridRow: 2 }} onPointerDown={onHorizontalPointerDown} onPointerMove={onGridStripPointerMove} onPointerUp={onGridStripPointerUp}>
+      {button}
+    </div>
   )
 
   return (
@@ -356,39 +359,48 @@ const FourPanelGrid = forwardRef<FourPanelGridHandle, FourPanelGridProps>(functi
 
       {mode === 'grid' ? (
         <>
-          {vertical(1)}
-          {vertical(3)}
-          {horizontal(1)}
-          {horizontal(3)}
-          {/* The one cell neither axis's own collapse ever hides — both strips' arrows live here together.
-              Its own grid *track* (column 2 / row 2) is still exactly STRIP×STRIP, shared with the plain
-              vertical/horizontal segments above — but a 20×20 track can no longer fit four 20×20 buttons
-              side by side, which is exactly what "rearrange... accordingly" asks for: the cluster's own box
-              is now explicitly 2×ARROW_SIZE in each dimension (centered over its nominal track via
-              `.js-playground-strip-cluster`'s own `justify-self`/`align-self: center` in CSS), so it
-              visually overflows its 20×20 grid cell by ARROW_SIZE/2 on every side — a small, symmetric
-              bleed into all four neighboring panels/strips at the one dead-center point, the common
-              "a floating control cluster is bigger than the thin dividers around it" shape. */}
-          <div
-            className="js-playground-strip js-playground-strip-cluster"
-            style={{ gridColumn: 2, gridRow: 2, width: ARROW_SIZE * 2, height: ARROW_SIZE * 2 }}
-            onPointerDown={onVerticalPointerDown}
-            onPointerMove={onGridStripPointerMove}
-            onPointerUp={onGridStripPointerUp}
-          >
-            <button type="button" className="js-playground-strip-arrow" title="Collapse or restore the top panels" aria-label="Collapse or restore the top panels" onClick={pressUpArrow}>
-              <ChevronUp size={12} aria-hidden="true" />
-            </button>
+          {/* Asked for directly — "they should no longer stay grouped in a 40x40 box and none of them
+              should overlap any of the panels at all (each should fit perfectly in one of the strips)":
+              rather than one shared cluster, each of the 4 arrows now lives on its own plain strip segment,
+              exactly as wide/tall as that segment already is (the button's own CSS size matches `STRIP`),
+              so none of them ever extends past its own strip's own bounds. Left/right ride the *vertical*
+              strip's own two
+              segments (the same strip a left/right drag already resizes) and up/down ride the *horizontal*
+              strip's own two segments (same reasoning) — a plain, arbitrary but documented split of which
+              segment gets which of a pair, since both segments of one axis control the identical property
+              and there's no spatial reason to prefer one over the other. `vertical`/`horizontal` center
+              their one child via plain flexbox (`.js-playground-strip-vertical`/`-horizontal`'s own
+              `display: flex; align-items/justify-content: center`), so a single 20×20 button sits centered
+              within a segment that's otherwise much longer on its other axis. */}
+          {vertical(
+            1,
             <button type="button" className="js-playground-strip-arrow" title="Collapse or restore the left panels" aria-label="Collapse or restore the left panels" onClick={pressLeftArrow}>
               <ChevronLeft size={12} aria-hidden="true" />
-            </button>
+            </button>,
+          )}
+          {vertical(
+            3,
             <button type="button" className="js-playground-strip-arrow" title="Collapse or restore the right panels" aria-label="Collapse or restore the right panels" onClick={pressRightArrow}>
               <ChevronRight size={12} aria-hidden="true" />
-            </button>
+            </button>,
+          )}
+          {horizontal(
+            1,
+            <button type="button" className="js-playground-strip-arrow" title="Collapse or restore the top panels" aria-label="Collapse or restore the top panels" onClick={pressUpArrow}>
+              <ChevronUp size={12} aria-hidden="true" />
+            </button>,
+          )}
+          {horizontal(
+            3,
             <button type="button" className="js-playground-strip-arrow" title="Collapse or restore the bottom panels" aria-label="Collapse or restore the bottom panels" onClick={pressDownArrow}>
               <ChevronDown size={12} aria-hidden="true" />
-            </button>
-          </div>
+            </button>,
+          )}
+          {/* The one crossing cell neither axis's own collapse ever hides — no button of its own any more
+              (all four moved onto their own plain segment above), just a plain, draggable connector square
+              kept for visual continuity (so the divider still reads as one unbroken line through the
+              center) and so a drag started from the exact crossing pixel still does something. */}
+          <div className="js-playground-strip js-playground-strip-cluster" style={{ gridColumn: 2, gridRow: 2 }} onPointerDown={onVerticalPointerDown} onPointerMove={onGridStripPointerMove} onPointerUp={onGridStripPointerUp} />
         </>
       ) : (
         ([0, 1, 2] as const).map((divider) => (

@@ -5300,3 +5300,50 @@ effect) with "h" on the first row and "x" with a blinking caret on the second, m
 precisely. `npm run build` and `cargo test --lib` (302 tests, unchanged — this is a pure frontend change)
 both clean throughout; no Rust change, so `cargo test --lib` doesn't apply beyond the unrelated, already-
 passing baseline.
+
+**Reported live immediately after deploying the above: the 40×40 overflowing cluster box was itself the
+problem** — "they should no longer stay grouped in a 40x40 box and none of them should overlap any of the
+panels at all (each should fit perfectly in one of the strips)." The cluster's own "overflow a bigger box
+over the crossing" design (above) technically kept all four buttons the right *size*, but it did so by
+deliberately bleeding 10px into all four neighboring panels — exactly the overlap this follow-up asks to
+remove outright, not just shrink.
+
+**Fixed by giving each arrow its own plain strip segment instead of sharing one cluster.** Grid mode already
+has four such segments beside the one crossing cell — `vertical(1)`/`vertical(3)` (the vertical, left/right
+divider's own top-row and bottom-row portions) and `horizontal(1)`/`horizontal(3)` (the horizontal,
+top/bottom divider's own left-column and right-column portions) — each already exactly `STRIP` (20px) wide
+or tall on its own constrained axis, with plenty of room on its *other* axis (a full panel's height or
+width). Left/right now ride the vertical strip's own two segments (the same strip a left/right drag already
+resizes) and up/down ride the horizontal strip's own two segments (same reasoning) — a plain, documented but
+arbitrary split of which segment gets which of a pair, since both segments of one axis control the identical
+property and there's no spatial reason to prefer one over the other. `vertical`/`horizontal` (the two helper
+functions that already built these segments) each now take an optional button and center it with plain
+flexbox (`.js-playground-strip-vertical`/`-horizontal` gained `display: flex; align-items/justify-content:
+center`) — one 20×20 button, centered on the segment's own long axis, never extending past the segment's own
+bounds on its short axis. The crossing cell itself keeps no button at all any more — just a plain, still-
+draggable connector square, kept purely so the divider still reads as one unbroken line through the center.
+
+**A second, real sizing gap was found live getting this right, not assumed from the math alone**: the first
+pass measured the two buttons now living on the *vertical* strip at **18×20**, not the intended 20×20 — a
+genuine, measured 2px shortfall, while the two on the *horizontal* strip measured correctly at 20×20. Root
+cause: `.js-playground-strip-vertical`'s own 1px left/right borders shrink its content box to 18px wide
+(border-box sizing), and a flex item's **default `flex-shrink: 1`** squeezes a child down to fit the
+*main* axis (horizontal, for a default `row`-direction flex container) when there isn't enough room — which
+is exactly this strip's own horizontal dimension. The horizontal strip's border eats into its *cross* axis
+instead (vertical), which flexbox's default behavior never auto-shrinks (only growth/stretch happens there
+by default, never a forced shrink) — which is why only one of the two strip kinds showed the gap, not both,
+despite both having the identical 1px border on the axis their own button cares about. Fixed with a single,
+universal `flex-shrink: 0` on `.js-playground-strip-arrow` itself — correct regardless of which axis a
+future placement of this same class ends up constrained on, rather than a fix specific to one strip
+orientation.
+
+Verified live (a fresh isolated `cargo tauri dev` instance, its own dedicated `WEBVIEW2_USER_DATA_FOLDER`/CDP
+port, real CDP throughout): before the `flex-shrink` fix, the two vertical-strip buttons measured 18×20
+while the two horizontal-strip ones measured 20×20 (confirmed precisely, not assumed); after it, **all four
+measured exactly 20×20**, with **zero overlap** confirmed two ways — pairwise between every arrow and every
+one of the four panel cells, and pairwise between the four arrows themselves (none share any strip segment
+any more, so none could overlap each other either). A screenshot confirmed the result reads cleanly: no
+visible cluster box at the center, each arrow sitting on its own thin strip segment exactly where the panels
+meet it. A real CDP mouse click on the relocated **Left** arrow (at its new position, not its old one)
+correctly toggled `colHidden` from `'none'` to `'left'`, confirming the move didn't disturb the underlying
+click handling. `npm run build` clean; no Rust change, so `cargo test --lib` doesn't apply.
