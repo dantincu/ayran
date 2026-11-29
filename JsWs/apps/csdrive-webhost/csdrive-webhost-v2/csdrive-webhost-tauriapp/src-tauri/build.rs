@@ -95,6 +95,7 @@ fn main() {
             "user_action_status",
             "user_action_scope_left",
             "user_action_context",
+            "send_user_event",
             "filen_cache_hard_refresh",
             "filen_cache_clear_item",
             "filen_cache_clear_items",

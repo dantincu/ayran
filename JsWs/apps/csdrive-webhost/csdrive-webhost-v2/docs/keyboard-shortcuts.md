@@ -173,8 +173,21 @@ text box in the app.
 
 | Keys | What it does |
 | --- | --- |
-| **Ctrl+Shift+Enter** | Runs the typed code (the same as the **Run** button) — works with the focus in the editor itself. Not plain Ctrl+Enter: CodeMirror (the mobile editor) binds that by default to "insert a blank line," which would also fire alongside Run. |
+| **Ctrl+Shift+Enter** | Runs the typed code (the same as the **Run** button) — works with the focus in the editor itself. Not plain Ctrl+Enter: CodeMirror (the mobile editor) binds that by default to "insert a blank line," which would also fire alongside Run. Ignored while a prompt's own input (below) has the focus. |
 | **Ctrl+S** | While editing a profile's own code (**Manage profiles…**): saves it (while it has unsaved changes) — the same "every text editor answers to Ctrl+S" rule as everywhere else. |
+| **Ctrl+Alt+1** | Focuses the **JS code editor**, from anywhere on the page. |
+| **Ctrl+Alt+2** | Focuses the **terminal panel** (below the editor — see its own entry just below). |
+| **Ctrl+Alt+3** | Focuses the **output pane** (the log and the prompts below). |
+
+`window.<name>.jsPlayground.readKey()` / `readLine()` / `readText()` each show one interactive line in the output pane:
+
+| Keys (while that one line has the focus) | What it does |
+| --- | --- |
+| *any key* | `readKey()` resolves at once, with that key and whichever modifiers were held (a bare Shift/Ctrl/Alt/Meta press alone doesn't resolve it — it waits for the next real key and reports the modifiers held with *that* one). |
+| **Enter** | `readLine()` resolves with what was typed. |
+| **Shift+Enter** | `readText()` (a multi-line box) resolves with what was typed; plain **Enter** there just starts a new line, as usual. |
+
+The **terminal panel** itself (`window.<name>.jsPlayground.terminal`) does nothing with a keypress on its own — every key it receives while focused is handed, raw, to whatever handler the running code registered with `terminal.onKeyDown(...)`, and nothing else happens (no built-in caret movement, no echoing). What a key does there is entirely up to that code.
 
 ## Keeping this list right
 
@@ -183,5 +196,6 @@ Ctrl+S/Ctrl+Enter), `src/lib/chords.ts` and `src/components/ChordHost.tsx` (the 
 `src/components/Pagination.tsx`, `src/components/CodeEditor.tsx` (Alt+J, giving an editor the focus),
 `src/system/notes/InsertCustomTextModal.tsx` (its own Alt+J, scoped to the variable-filling popup),
 `src/system/notes/CreateImageFromClipboardModal.tsx` (Ctrl+N) and
-`src/system/js-playground/JsPlaygroundApp.tsx` (Ctrl+Shift+Enter, and Ctrl+S while editing a profile) — and described for developers in the
+`src/system/js-playground/JsPlaygroundApp.tsx` (Ctrl+Shift+Enter, Ctrl+S while editing a profile, and Ctrl+Alt+1/2/3 to focus each of the three panels;
+`src/system/js-playground/TerminalPanel.tsx` for the terminal panel's own raw keydown forwarding) — and described for developers in the
 "Keyboard" section of `CLAUDE.md`. **A new shortcut is added to this list in the same change.**

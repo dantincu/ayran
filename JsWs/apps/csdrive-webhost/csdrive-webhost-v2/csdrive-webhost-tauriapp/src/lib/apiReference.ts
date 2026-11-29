@@ -106,6 +106,20 @@ export const API_REFERENCE: ApiCategory[] = [
     ],
   },
   {
+    title: 'User events',
+    intro:
+      'A plain, page-chosen broadcast: any window may send one, naming its own event and handing over its own data, and every window — including the sender itself — may listen for it. Backend-brokered because every window here is a separate webview with no way to reach another window’s `document` directly; this is the one, deliberately generic primitive for two pages to agree on an event of their own, rather than one more fixed, backend-defined event invented for one more fixed purpose. `send_user_event`’s own `name` is never trusted bare: the real event is always dispatched under a reserved `"user-event:"` prefix, so a page’s own chosen name can never collide with — or be mistaken for — one of this app’s own internal events (none of which have a colon in their name). The data is forwarded exactly as sent, never wrapped or inspected.',
+    entries: [
+{ call: "invoke('send_user_event', { name, data })", returns: 'void', summary: 'Broadcasts `data` (any JSON value) to every window, as the event `"user-event:" + name`. Up to 200 characters of letters/digits/`-`/`_`/`.`/`:` for `name`; up to 256 KiB of JSON for `data`.', note: 'Capped at 50 events per 5 seconds per calling window (refused ones count too) — a sustained flood is refused outright, not merely delayed.' },
+      {
+        call: "getCurrentWebviewWindow().listen('user-event:' + name, (event) => { … event.payload … })",
+        returns: 'an unlisten function',
+        summary: 'Fired whenever any window calls `send_user_event` with this same `name` — the payload is exactly the `data` it sent, unchanged. Listen on *this* window only, never the global `listen` (which also hears events meant for other windows).',
+        note: 'Two pages have to agree on a name and a data shape themselves, the same way they already have to agree on an app-state key or a resource id to make sense of each other.',
+      },
+    ],
+  },
+  {
     title: 'Tags',
     intro: 'Tags attach to any stable guid — a window, a tab group, a tab, or (in the Files tab) a file-manager root, keyed `root:<rootId>`.',
     entries: [

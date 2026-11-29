@@ -42,6 +42,7 @@ mod sqlite_db;
 mod system_apps;
 mod top_bar;
 mod user_action;
+mod user_events;
 mod video_transcode;
 mod window_accelerators;
 mod window_host;
@@ -405,6 +406,7 @@ pub fn run() {
             user_action::user_action_status,
             user_action::user_action_scope_left,
             user_action::user_action_context,
+            user_events::send_user_event,
             filen_cache::filen_cache_hard_refresh,
             filen_cache::filen_cache_clear_item,
             filen_cache::filen_cache_clear_items,
@@ -629,6 +631,7 @@ pub fn run() {
             app.manage(filen::FilenState::default());
             app.manage(external_sites::ExternalSites::default());
             app.manage(user_action::UserActions::default());
+            app.manage(user_events::UserEventLimiter::default());
             app.manage(internal_clipboard::InternalClipboard::default());
             app.manage(device_files::ExportState::default());
             app.manage(filen_cache::UploadSessions::default());

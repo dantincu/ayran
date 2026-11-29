@@ -1,0 +1,274 @@
+import { forwardRef, memo, useCallback, useImperativeHandle, useRef, useState } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
+
+/** Every key this panel ever hands the running JS code — raw, no interpretation of its own: the panel "does
+ * nothing by itself, only when configured accordingly from the user-provided js code" (asked for directly). */
+export interface TerminalKeyEvent {
+  key: string
+  code: string
+  ctrlKey: boolean
+  shiftKey: boolean
+  altKey: boolean
+  metaKey: boolean
+}
+
+export interface TerminalCellInfo {
+  ch: string
+  fg: string
+  bg: string
+}
+
+/** What `JsPlaygroundApp.tsx` exposes as `jsPlayground.terminal`, one call per method — see this file's own
+ * doc comment for the whole design. */
+export interface TerminalHandle {
+  resize(cols: number, rows: number): void
+  /** `ch`/`fg`/`bg` left `undefined` keep that cell's own current value — so a caller can recolor a cell
+   * without touching its character, or vice versa. `fg`/`bg` are plain CSS colors (an `"#rrggbb"` hex string
+   * is the intended, documented use — "every single character can be colored with its own rgb hex value" —
+   * but any valid CSS color works, nothing here validates it beyond that). */
+  setCell(row: number, col: number, ch?: string, fg?: string, bg?: string): void
+  getCell(row: number, col: number): TerminalCellInfo | null
+  /** Blanks every cell; `fg`/`bg` become the new blank cells' own colors (default: the panel's own, via CSS). */
+  clear(fg?: string, bg?: string): void
+  setCaret(row: number, col: number): void
+  showCaret(show: boolean): void
+  /** A **linear** range, the same way a text selection spans whole rows in between — not a rectangle. Either
+   * end can be the "later" one; this sorts them itself. */
+  setSelection(startRow: number, startCol: number, endRow: number, endCol: number): void
+  clearSelection(): void
+  getSize(): { cols: number; rows: number }
+  /** Gives the panel real DOM focus, so its own keydown listener (below) starts receiving real keys. */
+  focus(): void
+  /** Registers a handler called for every keydown while this panel has the focus — nothing here reacts to a
+   * key itself (no caret movement, no echoing a typed character): that's entirely the handler's own job, the
+   * same "a terminal's own flexibility, with none of its behavior built in" the panel exists to offer.
+   * Returns an unsubscribe function. More than one handler may be registered at once; one throwing doesn't
+   * stop the others from being called. */
+  onKeyDown(handler: (e: TerminalKeyEvent) => void): () => void
+}
+
+interface Cell {
+  ch: string
+  fg: string
+  bg: string
+}
+
+interface Selection {
+  startRow: number
+  startCol: number
+  endRow: number
+  endCol: number
+}
+
+const DEFAULT_COLS = 80
+const DEFAULT_ROWS = 16
+/** A generous ceiling, not a real limit anyone is expected to reach — just enough to stop `resize(1e9, 1e9)`
+ * from actually trying to allocate a grid that size. */
+const MAX_COLS = 400
+const MAX_ROWS = 150
+
+function clampInt(n: number, min: number, max: number): number {
+  if (!Number.isFinite(n)) return min
+  return Math.max(min, Math.min(max, Math.floor(n)))
+}
+
+function makeBlankGrid(cols: number, rows: number, fg = '', bg = ''): Cell[] {
+  return Array.from({ length: cols * rows }, () => ({ ch: '', fg, bg }))
+}
+
+/** Keeps whatever of the old grid still fits after a resize (by row/column position), rather than discarding
+ * everything — a resize mid-use shouldn't wipe out content that's still addressable in the new size. */
+function remapGrid(prev: Cell[], oldCols: number, oldRows: number, newCols: number, newRows: number): Cell[] {
+  const next = makeBlankGrid(newCols, newRows)
+  const copyRows = Math.min(oldRows, newRows)
+  const copyCols = Math.min(oldCols, newCols)
+  for (let r = 0; r < copyRows; r++) {
+    for (let c = 0; c < copyCols; c++) {
+      next[r * newCols + c] = prev[r * oldCols + c]
+    }
+  }
+  return next
+}
+
+function linearIndex(row: number, col: number, cols: number): number {
+  return row * cols + col
+}
+
+function inSelection(row: number, col: number, sel: Selection | null, cols: number): boolean {
+  if (!sel) return false
+  const idx = linearIndex(row, col, cols)
+  const a = linearIndex(sel.startRow, sel.startCol, cols)
+  const b = linearIndex(sel.endRow, sel.endCol, cols)
+  return idx >= Math.min(a, b) && idx <= Math.max(a, b)
+}
+
+/** The "plain code editor... fully controllable" panel asked for directly: a grid of character cells, each
+ * independently colorable, with a settable caret and a settable (linear) selection — "the flexibility a
+ * terminal does, only it will do nothing by itself, but only when configured accordingly from the
+ * user-provided js code." Actual terminal *behavior* (what a keypress should do, what a "command" even
+ * means) is deliberately **not** built here — the person's own plan is a separate library (`my-lib`) built
+ * on top of this substrate, not yet designed; this component is only the substrate: a colored character
+ * grid, a caret, a selection, and raw keyboard forwarding, with no interpretation of any of it.
+ *
+ * **Every method is a stable callback reading current state through refs**, mirroring the "ref mirrors state
+ * for a function that must stay stable" pattern `JsPlaygroundApp.tsx` itself already uses — so
+ * `useImperativeHandle`'s own returned object never has to be rebuilt, and `jsPlayground.terminal`'s wrapper
+ * functions (which capture this handle once, in an effect that runs on mount) always reach the *current*
+ * grid, not a stale snapshot from whenever that effect first ran. */
+const TerminalPanel = forwardRef<TerminalHandle, object>(function TerminalPanel(_props, ref) {
+  const [cols, setCols] = useState(DEFAULT_COLS)
+  const [rows, setRows] = useState(DEFAULT_ROWS)
+  const [grid, setGrid] = useState<Cell[]>(() => makeBlankGrid(DEFAULT_COLS, DEFAULT_ROWS))
+  const [caret, setCaretState] = useState<{ row: number; col: number } | null>({ row: 0, col: 0 })
+  const [caretVisible, setCaretVisible] = useState(true)
+  const [selection, setSelectionState] = useState<Selection | null>(null)
+
+  const colsRef = useRef(cols)
+  const rowsRef = useRef(rows)
+  const gridRef = useRef(grid)
+  colsRef.current = cols
+  rowsRef.current = rows
+  gridRef.current = grid
+
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  const handlersRef = useRef<Set<(e: TerminalKeyEvent) => void>>(new Set())
+
+  const resize = useCallback((newCols: number, newRows: number) => {
+    const nc = clampInt(newCols, 1, MAX_COLS)
+    const nr = clampInt(newRows, 1, MAX_ROWS)
+    setGrid((prev) => remapGrid(prev, colsRef.current, rowsRef.current, nc, nr))
+    setCols(nc)
+    setRows(nr)
+  }, [])
+
+  const setCell = useCallback((row: number, col: number, ch?: string, fg?: string, bg?: string) => {
+    const c = colsRef.current
+    const r = rowsRef.current
+    if (row < 0 || row >= r || col < 0 || col >= c) return
+    setGrid((prev) => {
+      const idx = row * c + col
+      const current = prev[idx]
+      const next: Cell = {
+        ch: ch !== undefined ? ch : current.ch,
+        fg: fg !== undefined ? fg : current.fg,
+        bg: bg !== undefined ? bg : current.bg,
+      }
+      if (next.ch === current.ch && next.fg === current.fg && next.bg === current.bg) return prev
+      const copy = prev.slice()
+      copy[idx] = next
+      return copy
+    })
+  }, [])
+
+  const getCell = useCallback((row: number, col: number): TerminalCellInfo | null => {
+    const c = colsRef.current
+    const r = rowsRef.current
+    if (row < 0 || row >= r || col < 0 || col >= c) return null
+    const cell = gridRef.current[row * c + col]
+    return { ch: cell.ch, fg: cell.fg, bg: cell.bg }
+  }, [])
+
+  const clear = useCallback((fg?: string, bg?: string) => {
+    setGrid(() => makeBlankGrid(colsRef.current, rowsRef.current, fg ?? '', bg ?? ''))
+  }, [])
+
+  const setCaret = useCallback((row: number, col: number) => setCaretState({ row, col }), [])
+  const showCaret = useCallback((show: boolean) => setCaretVisible(show), [])
+  const setSelection = useCallback(
+    (startRow: number, startCol: number, endRow: number, endCol: number) => setSelectionState({ startRow, startCol, endRow, endCol }),
+    [],
+  )
+  const clearSelection = useCallback(() => setSelectionState(null), [])
+  const getSize = useCallback(() => ({ cols: colsRef.current, rows: rowsRef.current }), [])
+  const focus = useCallback(() => containerRef.current?.focus(), [])
+  const onKeyDownApi = useCallback((handler: (e: TerminalKeyEvent) => void) => {
+    handlersRef.current.add(handler)
+    return () => handlersRef.current.delete(handler)
+  }, [])
+
+  useImperativeHandle(
+    ref,
+    () => ({ resize, setCell, getCell, clear, setCaret, showCaret, setSelection, clearSelection, getSize, focus, onKeyDown: onKeyDownApi }),
+    [resize, setCell, getCell, clear, setCaret, showCaret, setSelection, clearSelection, getSize, focus, onKeyDownApi],
+  )
+
+  // The container itself does nothing with a key beyond relaying it — `preventDefault` unconditionally, so
+  // nothing native happens (no page scroll on arrows, no focus escaping on Tab) regardless of whether any
+  // handler is even registered yet. One handler throwing doesn't stop the rest from being called.
+  function handleKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
+    e.preventDefault()
+    const info: TerminalKeyEvent = { key: e.key, code: e.code, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey }
+    handlersRef.current.forEach((handler) => {
+      try {
+        handler(info)
+      } catch (err) {
+        console.error(err)
+      }
+    })
+  }
+
+  return (
+    <div
+      ref={containerRef}
+      className="js-playground-term"
+      tabIndex={0}
+      onKeyDown={handleKeyDown}
+      onMouseDown={() => containerRef.current?.focus()}
+      aria-label="Terminal panel, fully controlled by the running JavaScript code"
+    >
+      <div className="js-playground-term-grid" style={{ gridTemplateColumns: `repeat(${cols}, 1ch)` }}>
+        {grid.map((cell, i) => {
+          const row = Math.floor(i / cols)
+          const col = i % cols
+          return (
+            <TerminalCellView
+              key={i}
+              ch={cell.ch}
+              fg={cell.fg}
+              bg={cell.bg}
+              caret={caretVisible && caret !== null && caret.row === row && caret.col === col}
+              selected={inSelection(row, col, selection, cols)}
+            />
+          )
+        })}
+      </div>
+    </div>
+  )
+})
+
+export default TerminalPanel
+
+/** Memoized so a `setCell`/`setCaret`/etc. call only re-renders the one (or few) cells whose own props
+ * actually changed — not all `cols * rows` of them, which for an 80×16 grid is already over a thousand. */
+const TerminalCellView = memo(function TerminalCellView({
+  ch,
+  fg,
+  bg,
+  caret,
+  selected,
+}: {
+  ch: string
+  fg: string
+  bg: string
+  caret: boolean
+  selected: boolean
+}) {
+  let className = 'js-playground-term-cell'
+  // The caret, then the selection, then the cell's own colors — whichever applies first wins, the same
+  // priority a real terminal's cursor already takes over a selection it happens to land inside.
+  let color: string | undefined
+  let background: string | undefined
+  if (caret) {
+    className += ' js-playground-term-cell-caret'
+  } else if (selected) {
+    className += ' js-playground-term-cell-selected'
+  } else {
+    color = fg || undefined
+    background = bg || undefined
+  }
+  return (
+    <span className={className} style={{ color, backgroundColor: background }}>
+      {ch || ' '}
+    </span>
+  )
+})

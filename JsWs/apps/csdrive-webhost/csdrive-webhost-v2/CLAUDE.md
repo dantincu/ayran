@@ -4607,3 +4607,268 @@ different color than the members of objects."** Plain `--fg` was the colour of a
 are `--tok-string`, numbers `--tok-code`, literals `--tok-entity`). In a warning or error line it inherits the
 line's own colour, so those still read as one message. Verified live (debug build, real CDP, computed colours):
 `'42'` pink `rgb(190, 24, 93)`, `42` amber, `true` purple, the object preview plain.
+
+## User events: a generic cross-window broadcast
+
+**Asked for directly: "let's have a 'user-action' type of request in our rust backend where rust listens to
+such requests and for each of them it sends a corresponding event that all windows can listen to. And the
+data sent with the request should be forwarded for the event."** `user_events.rs`'s `send_user_event(name,
+data)` is the one, deliberately generic command: any window names its own event and hands over its own JSON
+`data`, and the backend's only job is to relay it, unread and unchanged, to every open window — the admin-app
+and every web-app/system-app window (never an external site's, which has no way into the backend at all),
+via the existing `window_host::emit_to_all` — the same broadcast shape `appearance-changed` already uses.
+**Named `user_events`/`send_user_event`, not `user_action`** — that name already belongs to a completely
+different, much more specific existing feature (`user_action.rs`'s own Notes-only "launch a configured web
+page in a window of its own" mechanism; see "User Action (Notes)" above), so reusing it here for this
+unrelated, generic pub/sub primitive would have made both features' own documentation and code harder to
+tell apart for no reason.
+
+**Why this needs the backend at all, and isn't just a plain JS `CustomEvent`**: every window in this app is a
+genuinely separate webview, its own origin, with no way to reach another window's `document`/`window`
+directly — the whole "Windows on Android"/"No real paths for web apps" architecture above is built on
+exactly this isolation, and the only channel between two windows has always been the backend itself, the
+same reason `appearance-changed`/`tab-navigate`/`show-top-bar` already exist as backend-brokered events
+rather than anything a page could dispatch on its own. `send_user_event` is the same idea, generalised:
+instead of one more fixed, backend-defined event for one more fixed purpose, two pages agree between
+themselves on a name and a data shape, the same way they already have to agree on an app-state key or a
+resource id to make sense of each other.
+
+**The event name is never trusted bare — every one is sent under one reserved prefix**, `"user-event:"`:
+nothing this app's own code already listens for (`appearance-changed`, `tab-navigate`, `sync-scroll-to-line`,
+`show-top-bar`, the `external-site-*`/`user-action-*` events, …) has a colon in its own name, so a window
+naming its own event `"foo"` can never collide with — or be mistaken by another window's existing listener
+for — one of this app's own internal events. The same "reserved address space" idea `notes_pages.rs`'s own
+`/@device/`/`/@filen/` paths already use, applied to event names instead of file paths. `send_user_event`'s
+own `name` parameter is validated (1-200 characters of letters, digits, `-`, `_`, `.` or `:`) and capped at
+256 KiB of JSON (`MAX_DATA_BYTES`, the same ceiling `user_action.rs`'s own `MAX_CONTEXT_BYTES` already uses
+for a page-chosen payload) before anything is ever broadcast — a bad name or an oversized payload is refused
+outright, nothing partial goes out. **Sent to every window, including the sender itself** — nothing here
+tracks who sent an event specifically so as to exclude them; a page that cares already knows it's the one
+that just called `send_user_event`, and can ignore its own echo itself if it wants to. Only the event's
+*name* is ever logged (`Trace` — "every tag added... by id, never a tag's own text" is the identical
+reasoning applied here, since `data` can be anything a page chooses to put in it).
+
+**Any window may call it** (`user-apps.json`, like the rest of what every window may do) — `lib/userEvents.ts`
+is the reference wrapper (`sendUserEvent(name, data)`, `onUserEvent(name, callback)`, the latter prepending
+the reserved prefix so a page never has to spell it out itself), and the Help tab's own API reference
+documents the raw `invoke`/`listen` shape under its own new "User events" category, the same way every other
+web-app-facing command already is.
+
+**A real, deliberate widening of what a window may do, flagged in `docs/app-security.md`'s "Remaining
+Critical" per the standing rule** (read before building this, as always): any web app window, including one
+the person trusts least, can now broadcast up to 256 KiB of arbitrary JSON to every other open window under
+any name it likes, and any window may listen for any name. The reserved prefix stops a page from spoofing
+one of this app's own *internal* events, but nothing stops two unrelated web apps' own chosen names from
+colliding (one overhearing data meant for another, if they happen to pick the same name) or a page from
+repeatedly broadcasting to flood every other open window — bounded only by the per-call size cap, not by any
+rate limit. This is the same trust boundary the app's own shared clipboard already crosses for text
+("Accepted by Me" there, for the identical reason: "what one window copies another can paste") — but wider,
+since it's continuous, structured and two-way, and needs no person to copy and paste anything to trigger.
+Not yet confirmed as acceptable in this exact shape, so it's listed as remaining critical rather than
+accepted.
+
+Rust-tested (`user_events.rs`): `event_name` always carries the reserved prefix (plain and colon-containing
+names alike); every one of this app's own existing internal event names is confirmed to never start with
+that prefix, so a real future collision would actually be caught by this test rather than merely asserted
+away; the name validator's length and character-set rules (1-200, the allowed set, a space or a semicolon
+refused); and that an oversized JSON payload is measurably over the 256 KiB ceiling before the command's own
+check would ever see it. Verified live (an isolated `cargo tauri dev` instance, its own dedicated
+`WEBVIEW2_USER_DATA_FOLDER`/CDP port, real CDP throughout, three genuinely separate webviews open at once —
+the admin window, a Notes window and a JS Playground window): a listener for `user-event:cross-window-test`
+installed in all three, then a call from the Notes window with a nested object (`{ hello: 'world', count: 3,
+nested: { ok: true } }`) landed the *exact* same payload, byte for byte, in all three — the admin window, the
+sending Notes window itself (confirming the sender hears its own echo) and the JS Playground window — proving
+genuine cross-window delivery, not merely a same-window round trip. A second call with a different payload
+was correctly received only by a listener for the matching name, while a sibling listener registered for a
+different name (`user-event:some-other-name`) on the same window stayed untouched — confirming the event is
+routed by its exact name, not a blanket broadcast every listener happens to see regardless of what it asked
+for. A name containing a colon (`"my-app:did-a-thing"`, the exact shape the reserved-prefix design is built
+around) sent from the JS Playground window was correctly received by the admin window's own listener for the
+identical colon-containing name. A name with a space, and a payload well over the 256 KiB cap, were both
+refused with their exact validation messages, confirmed via the real `invoke(...).catch(...)` rejection path
+a page would actually see. `npx tsc -b`/`npm run build` and `cargo test --lib` (298 tests) both clean
+throughout.
+
+**A per-window send-rate cap, asked for directly right after the warning above was raised: "Let's add a
+per-window send-rate cap."** `UserEventLimiter` (`user_events.rs`) is the per-caller counterpart of
+`prompt_guard.rs`'s own global burst detector (`Guard::note_shown`'s `Mutex<Vec<Instant>>`, pruned with
+`retain` on every check — the identical shape, just keyed per caller here instead of kept as one shared
+count): at most `MAX_EVENTS_PER_WINDOW` (50) events within `RATE_WINDOW` (5 seconds) from the same caller
+(`window_host::caller_key` — a window's own guid, or `"main"` for the admin-app, the same key the SQLite/
+upload-session commands already use for their own per-caller state); the 51st within the same window is
+refused with a plain string a page's own `invoke(...).catch(...)` sees directly — this is a backend-only,
+programmatic limit, not something a person needs to decide about, so it never goes through `prompt_guard`'s
+own OS-dialog queue at all. **A refused attempt is recorded too, not just an accepted one** — the whole
+point of the cap: a caller that keeps calling past it stays refused for as long as it keeps trying, not just
+for its first 50 calls before quietly resuming at the same pace. A caller whose own history has gone fully
+quiet (every one of its timestamps has aged out of the window) is dropped from the map the next time *any*
+caller checks in — the one place the map is ever cleaned, so a long session with many short-lived windows
+doesn't grow it forever.
+
+**`docs/app-security.md`'s own flagged gap for this feature — "a page from using this to flood every other
+open window with events... with no per-window rate limit of its own" — is the exact gap this closes**, and
+the entry there was moved from "Remaining Critical" to "Accepted by Me" accordingly: the flooding concern is
+now bounded, and what's left (two unrelated web apps' own chosen names colliding) is the same trade the
+app's own shared clipboard already makes for text, just extended to a continuous, two-way channel.
+
+Rust-tested (`user_events.rs`, five new tests beside the four from the first pass): a caller within the cap
+is allowed and the very next one past it is refused; a sustained flood (several more calls at the same pace,
+still within the window) stays refused the whole time, not just once; two different callers have completely
+independent histories — one being over its own cap never affects the other; the cap lifts again once every
+earlier attempt has aged out of `RATE_WINDOW`; and a caller with no recent history is pruned from the map
+entirely once checked against (confirmed by reading the map's own length and keys directly, not just the
+`allow` return value). Verified live (a second isolated `cargo tauri dev` instance, its own dedicated CDP
+port, real CDP throughout): 55 real, back-to-back `invoke('send_user_event', ...)` calls made directly from
+a real Notes window's own JS context landed exactly 50 `ok` and 5 refusals, every refusal carrying the
+identical message; a call made from the **admin window**, at the same moment Notes' own cap was already
+exhausted, succeeded immediately — confirming the two callers' caps are genuinely independent, not a single
+shared counter; a further call from Notes, still within the same 5-second window, was refused again; and,
+after waiting past the window, the next call from Notes succeeded — the complete round trip, through the
+real IPC path a page would actually use, matching all five Rust tests' own predictions. `npm run build` and
+`cargo test --lib` (303 tests) both clean throughout.
+
+## The JS Playground grows a self-editing API, interactive prompts, a raw terminal panel, and panel-focus shortcuts
+
+Five asks from one todo file: "a method on the jsPlayground object for setting the contents of the js code
+editor (yes, the js code can modify itself)"; interactive "prompt lines" — `readKey`/`readLine`/`readText`
+— for the logging panel, deliberately kept off the real `console` object and put on `jsPlayground` instead;
+"below the js code editor, let's add a plain code editor that will be fully controllable... every single
+character can be colored with its own rgb hex value and modified entirely and the position of the caret and
+selection can be set... it will basically offer the flexibility a terminal does, only it will do nothing by
+itself" — explicitly **not** asked to build actual terminal *behavior*: "my plan is to add certain code to
+my-lib that will make this new panel act as a terminal, only I haven't thought clearly enough about what and
+how to implement commands" is the person's own forward-looking note about a separate project, not a request
+to build that here; and shortcuts for focusing each of the JS Playground's now-three panels.
+
+**`jsPlayground.setCode(code)`** is simply `handleChange(code)` — the exact function a person's own typing
+already goes through (`JsPlaygroundApp.tsx`), so a script rewriting its own source is persisted the same
+debounced way a keystroke already is, and the editor's own displayed text updates live. Running code can
+genuinely edit itself: the code currently executing is unaffected (it's already a `blob:`-sourced `<script>`
+that finished being parsed the moment it started running — see `lib/scriptTagRunner.ts`), but the *next*
+Run, or the next `jsPlayground.run(...)` call, picks up whatever `setCode` last wrote.
+
+**`readKey()` / `readLine()` / `readText()`** (`JsPlaygroundApp.tsx`'s `requestPrompt`/`completePrompt`,
+`PromptKeyRow`/`PromptLineRow`/`PromptTextRow`) each append one more entry to the same output pane a plain
+`console.log` line already appears in — "besides the ability to add log lines via console.*, let's also add
+the ability to add prompt lines" — and return a `Promise` that resolves once the person actually answers it
+through a real, auto-focused input the entry itself renders: `readKey()` (a disabled-for-typing `<input>`,
+`readOnly`, solely as a keyboard-focus target) resolves the instant **any** real key is pressed, with that
+key and whichever modifiers were held — **except a bare modifier on its own** (pressing just Shift) never
+resolves it by itself; the same "wait for an actual key, report what was held with it" shape a real "press
+any key" prompt already has elsewhere, so holding Shift then pressing A resolves as Shift+A, not as a bare,
+information-free Shift the instant it goes down. `readLine()` (a plain `<input>`) resolves on **Enter**,
+with what was typed. `readText()` (a `<textarea>`) resolves on **Shift+Enter**; a plain Enter there just
+starts a new line, same as any ordinary multi-line box. Once answered, the entry turns from a live input
+into a plain echo of what was submitted (`display`) — the same "ask once, then show the answer" shape a
+real terminal's own readline already has. All three share one generic mechanism (`requestPrompt`), a plain
+`Map<id, resolve>` ref plus one more entry in `entries` (now a union of the pre-existing log-line shape and
+this new prompt-line shape, told apart by `isPromptEntry`), and the output pane's own `MAX_OUTPUT_ENTRIES`
+cap already applies to a prompt entry exactly as it already did to a log line — nothing new needed there.
+
+**A disclosed, accepted gap, not chased further**: clearing the output (the toolbar's own Eraser button) or
+pressing Run again neither resolves nor rejects a prompt that's still pending — the old script's own `await
+jsPlayground.readLine()` is simply left hanging forever, the identical, already-existing "an old
+`setInterval` is left running after a fresh Run, undisturbed" gap this file's own `runScript` doc comment
+already discloses, just one more shape of the same thing. **Ctrl+Shift+Enter is now gated by
+`isTypingTarget`** (`lib/keyboard.ts`, already used elsewhere in this app for the identical reason) alongside
+the pre-existing "ignore it while editing a profile" check — asked for by nothing directly, but a real
+footgun this feature's own design would otherwise introduce: answering a `readLine()`/`readText()` prompt
+with the box focused, and accidentally also holding Ctrl+Shift, used to be able to re-run the whole script
+out from under its own still-pending `Promise`; now it's simply ignored while any text box — a prompt's own
+included — has the focus, the same as every other shortcut in this app that already respects a typing
+target.
+
+**The terminal panel** (`TerminalPanel.tsx`, a new file) is deliberately **only the substrate**: a grid of
+character cells, each independently colorable, a settable caret, a settable (**linear**, not rectangular —
+the same way a text selection already spans whole rows in between) selection, and raw keyboard forwarding —
+**no interpretation of any of it**. It does not echo a typed character, does not move the caret on an arrow
+key, does not scroll on its own: "it will basically offer the flexibility a terminal does, only it will do
+nothing by itself, but only when configured accordingly from the user-provided js code" is implemented
+literally — every one of those decisions is left entirely to whatever the running code registers with
+`terminal.onKeyDown(handler)`. Real *terminal behavior* (what a keypress should do, what a "command" even
+means) is explicitly out of scope here — the person's own plan for that is a separate library, not yet
+designed, built on top of this.
+
+**Every cell lives in one flat array of `{ch, fg, bg}`**, default size 80×16 (`resize(cols, rows)` changes
+it, clamped to a generous 400×150 ceiling so nobody accidentally asks for a billion-cell grid; a resize
+preserves whatever of the old grid still fits at the same row/column position, rather than discarding
+everything). `setCell(row, col, ch?, fg?, bg?)` leaves any omitted argument at the cell's own current value
+— recoloring a cell without touching its character, or vice versa, needs no separate "read first" step.
+`fg`/`bg` are plain CSS colors — a `"#rrggbb"` hex string is the intended, documented shape ("every single
+character can be colored with its own rgb hex value"), but nothing here actually validates it, so any valid
+CSS color works too. Rendering is `display:grid; grid-template-columns: repeat(cols, 1ch)`, with every cell
+a `React.memo`'d `<span>` keyed by its flat index — `1ch`-based positioning needs no JS-side font
+measurement at all, and memoizing means a single `setCell` call only ever re-renders the one cell whose own
+props actually changed, not all 1,280 of them. **The caret's own visual priority beats a cell's explicit
+color, the same way a real terminal's cursor already inverts whatever is underneath it** — a cell under the
+caret shows the caret's own styling regardless of what `setCell` set there; **a fresh panel starts with a
+real caret already showing at `(0, 0)`**, the same reason a real terminal shows a cursor the moment it
+starts, before anything has been printed to it — `showCaret(false)` turns it off entirely, and
+`clearSelection()`/`setSelection(...)` work the identical, linear way.
+
+**Every one of `TerminalHandle`'s methods is a stable callback reading current state through refs** — the
+same "ref mirrors state so a function can stay stable" pattern `JsPlaygroundApp.tsx` itself already uses for
+`handleChange`/`editingProfileRef` — so `useImperativeHandle`'s own returned object never has to be rebuilt,
+and the `jsPlayground.terminal` wrapper (built once, in the same effect that creates the rest of
+`jsPlayground`, well before `TerminalPanel` itself has necessarily mounted) always reaches whatever the
+*current* `terminalRef.current` is at call time, never a stale snapshot from whenever that effect first ran
+— the one thing that makes the ordering between "the namespace exists" and "the panel has mounted" safe to
+not think about further.
+
+**Panel-focus shortcuts, asked for directly**: **Ctrl+Alt+1** focuses the JS code editor, **Ctrl+Alt+2** the
+terminal panel, **Ctrl+Alt+3** the output pane — from anywhere on the page, regardless of what currently has
+the focus. Checked directly against both bundled editors' real keymaps before picking the combination, the
+same diligence Ctrl+Shift+Enter's own choice already got: neither Monaco's bare `editor.api` core nor
+CodeMirror's bundled `@codemirror/commands` keymap binds anything on Ctrl+Alt+1/2/3. Registered on the
+*capture* phase — the same "must win regardless of what currently has the focus" guarantee this app's own
+keyboard-handling history already established for a cross-widget shortcut (CLAUDE.md's "ArrowDown/ArrowUp
+between a page's own top row...") — even though nothing here is actually known to conflict with it, so a
+future change to either editor's own keymap can't silently shadow it.
+
+**A real, surprising dispatch-level finding, caught live, not assumed from the already-documented Monaco
+quirk**: verifying `readText()`'s plain-Enter-inserts-a-newline behavior first failed twice in a row — not
+because the feature is broken, but because of how the test itself dispatched the key. CLAUDE.md's own
+"Auto-closing brackets/quotes..." section already documents that Monaco's EditContext input surface needs a
+dispatched Enter to carry `text: '\r'`/`unmodifiedText: '\r'` to register at all — this investigation found
+the **same requirement applies to a plain, ordinary `<textarea>` too**, and that it's not only about those
+two properties: CDP's `Input.dispatchKeyEvent` also needs `type: 'keyDown'`, not `'rawKeyDown'` — the type
+CDP itself reserves for "a key with no associated character" (arrows, function keys) — for the browser's
+own native default action (inserting the character) to fire at all. Confirmed by elimination: `rawKeyDown`
+without `text`/`unmodifiedText` inserted nothing; `rawKeyDown` *with* them still inserted nothing;
+`type: 'keyDown'` *with* `text`/`unmodifiedText` finally produced a real `"line1\nline2"`; `type: 'keyDown'`
+*without* them did not. This isn't a gap in the feature at all — it's a test-dispatch detail worth recording
+so the next live verification of anything involving a dispatched Enter (or, plausibly, any other
+character-producing key) doesn't waste the same two false starts rediscovering it.
+
+Verified live (an isolated `cargo tauri dev` instance, its own dedicated `WEBVIEW2_USER_DATA_FOLDER`/CDP
+port, real CDP throughout, a real JS Playground window): **`setCode`** — a real call rewrote the editor's
+own visible text (read from `.view-lines`) and, after the debounce, the persisted `jsPlayground.code` app
+state, both to the exact new source. **`readKey()`** — a real Ctrl+A keydown resolved it with
+`{key: "a", code: "KeyA", ctrlKey: true, shiftKey: false, altKey: false, metaKey: false}`, echoed as
+"readKey() → Ctrl+a"; a second `readKey()` call confirmed a bare Shift keydown left the prompt still waiting
+(exactly one `.js-playground-prompt-input` present, unchanged) before a real Alt+B resolved it correctly as
+"Alt+b" with `altKey: true` and the rest `false`. **`readLine()`** — real typed text plus a real Enter
+resolved it with the exact string, echoed as `readLine() → "hello from readLine"`. **`readText()`** — once
+the dispatch-level finding above was accounted for, a real plain Enter inserted a genuine newline inside the
+live textarea (confirmed by reading its own `.value` mid-entry, before submission) and a real Shift+Enter
+resolved it with the exact `"line1\nline2"`. **Ctrl+Shift+Enter while a prompt had the focus** — dispatched
+mid-`readLine()`, with the entry count read immediately before and after: unchanged, and the prompt was
+still pending afterward, confirming it was genuinely ignored rather than silently re-running and happening
+to look the same. **The terminal** — `setCell(0,0,'A','#ff0000','#00ff00')` read back correctly via
+`getCell`; a color-only `setCell` (character omitted) correctly kept the character and changed only the
+color; an out-of-bounds `setCell`/`getCell` neither threw nor did anything, `getCell` answering `null`;
+`resize(10, 3)` correctly changed the DOM's own cell count to exactly 30 and preserved the earlier `(0,0)`
+cell's content; `setCaret(1,2)` and `setSelection(0,1,0,4)` each produced exactly the right cells carrying
+the right CSS class (columns 1–4 selected, 0 and 5 not), `clearSelection()`/`showCaret(false)` each correctly
+removed their own class again; `clear('#abcdef','#123456')` left a real blank cell with exactly those two
+colors. **Keyboard forwarding** — `terminal.focus()` produced genuine OS/webview focus on `.js-playground-term`
+(confirmed via `document.activeElement`); a real Ctrl+Q landed in a registered handler as
+`{key:"q", code:"KeyQ", ctrlKey:true, ...}`; a second, independently-registered handler was called alongside
+the first for a later key, and correctly stopped being called, on its own, once its own returned unsubscribe
+function was invoked — the first handler kept going regardless; a real Tab keydown, with the terminal
+focused, left the focus exactly where it was (confirmed unchanged), proving the panel's own unconditional
+`preventDefault()` really does stop Tab from escaping it, not just arrow keys. **The three focus
+shortcuts** — starting from the Run button's own focus each time, a real Ctrl+Alt+2 moved it to
+`.js-playground-term`, Ctrl+Alt+3 to `.js-playground-output`, and Ctrl+Alt+1 into Monaco's own real editing
+surface (confirmed via `.closest('.monaco-editor-host')`). `npm run build` clean throughout; no Rust change,
+so `cargo build`/`cargo test --lib` don't apply.
