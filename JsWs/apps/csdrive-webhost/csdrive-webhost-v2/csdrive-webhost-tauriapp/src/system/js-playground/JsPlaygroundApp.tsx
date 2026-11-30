@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { ArrowLeft, Columns3, Eraser, HelpCircle, LayoutGrid, Layers, Play, RotateCcw, Save } from 'lucide-react'
+import { ArrowLeft, Columns3, Eraser, HelpCircle, LayoutGrid, Layers, List, Play, RotateCcw, Save } from 'lucide-react'
 import CodeEditor from '../../components/CodeEditor'
 import type { CodeEditorHandle } from '../../components/CodeEditor'
 import ConsoleValue from '../../components/ConsoleValue'
@@ -19,17 +19,17 @@ import TerminalPanel from './TerminalPanel'
 import type { TerminalHandle, TerminalKeyEvent } from './TerminalPanel'
 import FourPanelGrid from './FourPanelGrid'
 import type { ColHidden, DividerHidden, FourPanelGridHandle, FourPanelLayoutState, RowHidden } from './FourPanelGrid'
+import { isTabDirty, loadPlaygroundTabs, makeBlankTab, sanitizeTabName, savePlaygroundTabs, type PlaygroundTabsState } from './playgroundTabs'
+import { fileNameForTabName, getSaveDirectory, pickNewSaveDirectory, readSavedFile, savedFileExists, writeSavedFile, type FileRoot } from './saveDirectory'
+import TabsModal from './TabsModal'
+import NamePromptModal from './NamePromptModal'
+import OpenFromFileModal from './OpenFromFileModal'
+import CloseTabModal from './CloseTabModal'
 
-/** Both now per **tab**, not per app — asked for directly: "this app's state (including the user-provided
- * js-code and the loaded js profile) should be persisted on per tab basis (not globally like it is now)."
- * See `lib/tabState.ts` for why that needed a genuinely new primitive (a window can show more than one tab
- * of this same app over its own lifetime — `get_window_state` alone can't tell two of them apart) and
- * `lib/jsPlaygroundProfiles.ts` for the profile library itself, which stays global on purpose (only *which*
- * one is active is per tab). */
-const CODE_KEY = 'jsPlayground.code'
-/** "The sizes and toggle states of the 4 panels (along with the aligned-horizontally mode)... persisted...
- * just like the user-provided js-code" — one combined blob, the same debounced-save shape the code already
- * uses, under its own key so loading one doesn't have to wait on the other. */
+/** The combined `{mode, grid, row}` layout blob — "The sizes and toggle states of the 4 panels (along with
+ * the aligned-horizontally mode)... persisted... just like the user-provided js-code" — one debounced-save
+ * shape, under its own key so loading one doesn't have to wait on the other. Per **tab** (`lib/currentTabState.ts`),
+ * like everything else this page persists. */
 const LAYOUT_KEY = 'jsPlayground.layout'
 /** Written a moment after the last keystroke, the same debounce (and reasoning — a keystroke shouldn't
  * mean a round trip) `NoteEditPage.tsx`'s own draft-saving already uses. */
@@ -38,8 +38,6 @@ const SAVE_DEBOUNCE_MS = 600
  * printing forever shouldn't grow this without bound. Applies to a prompt entry (below) too, not just a
  * plain log line — the same reason, the same risk. */
 const MAX_OUTPUT_ENTRIES = 2000
-
-const DEFAULT_CODE = "// Type JavaScript here, then press Run (or Ctrl+Shift+Enter).\nconsole.log('Hello, world!')\n"
 
 type OutputKind = 'log' | 'info' | 'warn' | 'error' | 'debug'
 
@@ -99,59 +97,48 @@ function formatKeyResult(k: KeyResult): string {
 
 /** The fourth, "fully customizable by the user-provided js code" panel — asked for directly: "a DOM node
  * that is created only once when the window loads and that DOM node's lifetime must be the same as the
- * window lifetime (so it will not be affected by react's lifetime)." A plain module-level singleton is
- * exactly that: created the instant this module is first evaluated (which happens once, when this window's
- * own JS loads — there is no earlier "window loads" moment to hook into), and never recreated by anything
- * in React, since nothing in `JsPlaygroundApp` ever assigns a *new* value to this binding — only
- * `CustomPanelHost`'s own ref callback below ever touches where it's *attached*, never what it *is*.
+ * window lifetime (so it will not be affected by react's lifetime)." **Now one such node per internal
+ * playground tab**, not a single, page-wide singleton — "each tab will have its own... the same with the
+ * other 2 panels," asked for directly, once internal tabs existed to need it. Kept in a module-level `Map`,
+ * the same "lives for the window's lifetime, never recreated by React" philosophy the original one-node
+ * design already had, just keyed by tab id now: a node is made lazily, the first time a given tab is ever
+ * rendered, and dropped from the map (nothing more — there's no DOM reference left anywhere for the garbage
+ * collector to keep it alive once that happens) only when that tab is actually **closed** — switching away
+ * from a tab, or hiding it behind the profile editor's own full-page view, never touches this map at all.
  *
- * **A plain DOM node, not an iframe — the person's own question, answered directly, not assumed.** An
- * iframe's whole purpose is *isolation*: a separate origin, a separate `window`/`document`, a CSP boundary
- * independent of the parent page. None of that applies here, because there is no isolation to add in the
- * first place: the running code already executes in this exact document, with this exact `document`
- * object, the same "no eval, no sandboxing, no separate realm" trust model this whole feature has had since
- * before this panel existed (see CLAUDE.md's "JS Playground"). A plain node inserted into the page the
- * running `<script>` already has full, unrestricted access to adds no new attack surface at all — there was
- * never a boundary here to begin with, so there's nothing for a plain node to "break." An iframe would
- * actively work *against* the feature's own design: it would need a second script-injection mechanism of
- * its own (this document's `runScript` can't reach into a different browsing context), and the whole point
- * of "fully customizable... directly manipulate its own DOM nodes" is already satisfied for free, with no
- * new mechanism whatsoever, by a node living in the same document the code is already running in.
- *
- * **How to modify it — this is the one place that's written down, besides the in-app "What is this?"
- * popup and CLAUDE.md's own matching section**: the running code already has this exact element, live, as
- * `jsPlayground.panel.root` — a real `HTMLDivElement` — so "modifying its html" is `panel.root.innerHTML =
- * '...'` or `panel.root.appendChild(...)`, and "modifying its javascript" needs no separate mechanism at
- * all: the code *is* already JavaScript, with this node already in scope, so it just keeps writing more of
- * it (attaching event listeners, building up child nodes by hand, anything `document` already lets any
- * script do). The one real caveat, pure DOM behavior and nothing specific to this app: a `<script>` tag
- * written into `innerHTML` will **not** execute on its own (no browser ever runs a script inserted that
- * way) — a snippet that embeds one needs its script extracted and re-inserted as a real element (or, more
- * simply, just call `jsPlayground.run(...)` for the logic and have *that* touch `panel.root` afterward,
- * which is the same thing every other part of this feature already does). There is also no CSS isolation of
- * any kind — a `<style>` tag added anywhere, this panel included, affects the whole page, the identical
- * "no sandboxing" trade the rest of this feature already makes. */
-const customPanelRoot: HTMLDivElement = document.createElement('div')
-customPanelRoot.className = 'js-playground-custom-panel-root'
-customPanelRoot.tabIndex = 0
-customPanelRoot.setAttribute('aria-label', 'Custom panel, fully controlled by the running JavaScript code')
-customPanelRoot.innerHTML = '<p class="muted js-playground-custom-panel-empty">Nothing here yet — fully controlled by the running JavaScript code (<code>jsPlayground.panel.root</code>).</p>'
+ * **A plain DOM node, not an iframe — the person's own question, answered directly, not assumed, before
+ * internal tabs ever existed.** An iframe's whole purpose is *isolation*: a separate origin, a separate
+ * `window`/`document`, a CSP boundary independent of the parent page. None of that applies here, because
+ * there is no isolation to add in the first place: the running code already executes in this exact
+ * document, with this exact `document` object, the same "no eval, no sandboxing, no separate realm" trust
+ * model this whole feature has had since before this panel existed (see CLAUDE.md's "JS Playground"). */
+const customPanelNodes = new Map<string, HTMLDivElement>()
 
-/** Attaches the one, persistent `customPanelRoot` to wherever React currently renders this host — never
- * giving React any JSX children of its own, so its reconciler never has anything here to diff or replace.
- * Re-attaching is a no-op the moment it's already attached (checked directly, not assumed) — this only
- * actually *moves* the node the first time a wrapper mounts, or if `JsPlaygroundApp` itself were to
- * fully unmount and remount (switching to and from the profile editor's own, entirely different view does
- * exactly this: the node is briefly detached from the document while that view is open, with all of its own
- * content, listeners and state fully intact in memory regardless, and reattaches, unchanged, the moment the
- * normal view comes back — a disclosed, accepted nuance, not a gap: engineering around it would mean
- * keeping this panel mounted, invisibly, even behind the profile editor's own full-page view). */
-function CustomPanelHost() {
-  const attach = useCallback((container: HTMLDivElement | null) => {
-    if (container && customPanelRoot.parentElement !== container) {
-      container.appendChild(customPanelRoot)
-    }
-  }, [])
+function getOrCreateCustomPanelNode(tabId: string): HTMLDivElement {
+  let node = customPanelNodes.get(tabId)
+  if (!node) {
+    node = document.createElement('div')
+    node.className = 'js-playground-custom-panel-root'
+    node.tabIndex = 0
+    node.setAttribute('aria-label', 'Custom panel, fully controlled by the running JavaScript code')
+    node.innerHTML = '<p class="muted js-playground-custom-panel-empty">Nothing here yet — fully controlled by the running JavaScript code (<code>jsPlayground.panel.root</code>).</p>'
+    customPanelNodes.set(tabId, node)
+  }
+  return node
+}
+
+/** Attaches a given tab's own, persistent custom-panel node to wherever React currently renders this host —
+ * never giving React any JSX children of its own, so its reconciler never has anything here to diff or
+ * replace. Re-attaching is a no-op the moment it's already attached (checked directly, not assumed). */
+function CustomPanelHost({ tabId }: { tabId: string }) {
+  const attach = useCallback(
+    (container: HTMLDivElement | null) => {
+      if (!container) return
+      const node = getOrCreateCustomPanelNode(tabId)
+      if (node.parentElement !== container) container.appendChild(node)
+    },
+    [tabId],
+  )
   return <div className="js-playground-custom-panel-wrap" ref={attach} />
 }
 
@@ -160,14 +147,30 @@ function CustomPanelHost() {
  * errors and unhandled promise rejections, plus the three interactive "read" calls below), a fully
  * controllable terminal-like panel the running code alone decides what to do with, a Run action that —
  * exactly as asked for — executes the typed code by inserting it as a real `<script>` element (no `eval`,
- * no sandboxing, no separate realm — the code runs with this window's own, ordinary rights), and a set of
- * named **profiles** whose code can run automatically whenever a new playground window opens. */
+ * no sandboxing, no separate realm — the code runs with this window's own, ordinary rights), a set of named
+ * **profiles** whose code can run automatically whenever a new playground window opens, and — asked for
+ * directly, below — the playground's own internal **tabs**: several independent code/output/terminal/
+ * custom-panel sets inside one window, switched between without ever losing any of their own state. */
 export default function JsPlaygroundApp() {
-  const [code, setCodeState] = useState<string | null>(null)
-  const [entries, setEntries] = useState<Entry[]>([])
+  const [tabsState, setTabsState] = useState<PlaygroundTabsState | null>(null)
+  const tabsStateRef = useRef<PlaygroundTabsState | null>(null)
+  const [entriesByTab, setEntriesByTab] = useState<Record<string, Entry[]>>({})
   const [profiles, setProfiles] = useState<JsPlaygroundProfiles | null>(null)
   const [profilesModalOpen, setProfilesModalOpen] = useState(false)
+  const [tabsModalOpen, setTabsModalOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
+  // The tab a `NamePromptModal`/`OpenFromFileModal`/`CloseTabModal` is currently acting on — a plain id,
+  // since the modal itself is pure presentation and reads the tab's own current data fresh through
+  // `tabsStateRef` at the moment it's actually needed, not a snapshot taken when the modal opened.
+  // `closeAfter` is what makes "Save and close" on a *never-saved* tab actually close it: that path has to
+  // defer saving to this very modal (a name, and maybe a folder, are needed first), so the close itself has
+  // to wait for `onSubmit` to really finish — see `NamePromptModal`'s own `onSubmit` below, and the bug this
+  // closes, found live: a first version checked dirtiness right after `saveTab` *returned*, which for a
+  // never-saved tab is the instant the modal opens, not once a name has actually been typed and submitted —
+  // so the file saved correctly, but the tab it belonged to was left open regardless.
+  const [savePrompt, setSavePrompt] = useState<{ id: string; closeAfter: boolean } | null>(null)
+  const [openingIntoTabId, setOpeningIntoTabId] = useState<string | null>(null)
+  const [closingTabId, setClosingTabId] = useState<string | null>(null)
   // The configured name of the shared `window.<name>` namespace object `jsPlayground` lives under (default
   // `"ayran"`, admin-configurable — see `lib/ayranGlobalName.ts`) — read once, purely so the help text and
   // the toolbar hint can show the *real*, current name rather than a hardcoded one that could drift from it.
@@ -179,12 +182,17 @@ export default function JsPlaygroundApp() {
   const editingProfileRef = useRef<JsPlaygroundProfile | null>(null)
   const editingOriginalRef = useRef<JsPlaygroundProfile | null>(null)
   const profilesRef = useRef<JsPlaygroundProfiles | null>(null)
-  const codeRef = useRef('')
   const saveTimer = useRef<number | null>(null)
-  const nextEntryId = useRef(0)
-  const outputRef = useRef<HTMLDivElement | null>(null)
-  const jsEditorRef = useRef<CodeEditorHandle>(null)
-  const terminalRef = useRef<TerminalHandle>(null)
+  // One handle per internal tab, keyed by its own id — a tab's own editor/terminal keeps mounted (and so
+  // keeps its own live state: Monaco's undo history, the terminal's own grid) for as long as the tab exists,
+  // whether or not it's the one currently shown; these maps are just how `jsPlayground.*`/the keyboard
+  // shortcuts below reach whichever tab is *currently active*, read lazily at call time (never a stale
+  // snapshot) through `activeIdRef`.
+  const editorHandles = useRef<Map<string, CodeEditorHandle>>(new Map())
+  const terminalHandles = useRef<Map<string, TerminalHandle>>(new Map())
+  const outputElByTab = useRef<Map<string, HTMLDivElement>>(new Map())
+  const nextEntryIdByTab = useRef<Map<string, number>>(new Map())
+  const activeIdRef = useRef<string | null>(null)
   const gridRef = useRef<FourPanelGridHandle>(null)
   // Read once, by the loading effect below, before `FourPanelGrid` ever mounts — a ref, not state: nothing
   // needs to *re-render* when this resolves, it only needs to be there in time for `FourPanelGrid`'s own
@@ -200,79 +208,98 @@ export default function JsPlaygroundApp() {
   // is finally answered.
   const pendingPromptsRef = useRef<Map<number, (value: unknown) => void>>(new Map())
 
-  const pushEntry = useCallback((kind: OutputKind, args: unknown[]) => {
-    setEntries((prev) => appendCapped(prev, { id: nextEntryId.current++, kind, args }))
-  }, [])
+  // Kept current on every render (plain assignments, not effects — the same reason `editingProfileRef`
+  // already works this way): stable callbacks below read these instead of closing over a stale render.
+  tabsStateRef.current = tabsState
+  activeIdRef.current = tabsState?.activeId ?? null
+  editingProfileRef.current = editingProfile
+  editingOriginalRef.current = editingOriginal
+  profilesRef.current = profiles
 
-  // The shared machinery behind `jsPlayground.readKey/readLine/readText` (below): append one new, not-yet-
-  // answered prompt entry and hand back a Promise that resolves — with whatever `completePrompt` is later
-  // given for this exact entry — once the person actually answers it through the real input the entry's own
-  // row renders. Generic over the result type (a `KeyResult` for readKey, a plain string for the other two).
-  const requestPrompt = useCallback(<T,>(kind: PromptEntry['kind']): Promise<T> => {
-    return new Promise<T>((resolve) => {
-      const id = nextEntryId.current++
-      pendingPromptsRef.current.set(id, resolve as (value: unknown) => void)
-      setEntries((prev) => appendCapped(prev, { id, kind, done: false }))
-    })
-  }, [])
-
-  // Called by a prompt row's own input the moment the person answers it (Enter for readLine, Shift+Enter
-  // for readText, any real key for readKey) — resolves that one entry's own Promise and turns the entry
-  // itself from a live input into the submitted value's own echo, the same "ask once, then show what was
-  // answered" shape a real readline already has.
-  const completePrompt = useCallback((id: number, result: unknown, display: string) => {
-    const resolve = pendingPromptsRef.current.get(id)
-    pendingPromptsRef.current.delete(id)
-    resolve?.(result)
-    setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, done: true, display } : e)))
-  }, [])
-
-  const readKey = useCallback(() => requestPrompt<KeyResult>('prompt-key'), [requestPrompt])
-  const readLine = useCallback(() => requestPrompt<string>('prompt-line'), [requestPrompt])
-  const readText = useCallback(() => requestPrompt<string>('prompt-text'), [requestPrompt])
-
-  // Loads this *tab's own* persisted code and layout together, once, before anything renders — a fresh
-  // tab (nothing saved yet under either key) starts the code from a small, working example (so the Run
-  // button and its shortcut have something to show off immediately) and the layout from `FourPanelGrid`'s
-  // own built-in defaults (by simply never giving it an `initial` prop at all).
-  useEffect(() => {
-    let cancelled = false
-    Promise.all([getTabState<string>(CODE_KEY), getTabState<FourPanelLayoutState>(LAYOUT_KEY)]).then(([savedCode, savedLayout]) => {
-      if (cancelled) return
-      const initial = savedCode ?? DEFAULT_CODE
-      codeRef.current = initial
-      layoutInitialRef.current = savedLayout
-      setCodeState(initial)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [])
-
-  // Saves a moment after the last keystroke, and flushes immediately if the window closes mid-debounce —
-  // the same shape `NoteEditPage.tsx`'s own draft-saving already uses, for the same reason. Also what
-  // `jsPlayground.setCode(...)` calls — "the js code can modify itself," asked for directly — so a script
-  // that rewrites its own source goes through the exact same path a person's own typing already does: the
-  // editor shows the new text, and it's persisted the same debounced way. **Per tab**, not per app, since
-  // this change: `getTabState`/`setTabState`, not `getAppState`/`setAppState`.
-  const handleChange = useCallback((value: string) => {
-    codeRef.current = value
-    setCodeState(value)
+  // Debounced save of the *whole* tabs blob (every tab's own code, name, saved-location, plus which is
+  // active and which was previous) — one timer, the same shape the single-code version of this page already
+  // used, just saving a bigger object now.
+  const scheduleTabsSave = useCallback(() => {
     if (saveTimer.current != null) window.clearTimeout(saveTimer.current)
     saveTimer.current = window.setTimeout(() => {
       saveTimer.current = null
-      setTabState(CODE_KEY, value).catch(() => {})
+      const state = tabsStateRef.current
+      if (state) savePlaygroundTabs(state).catch(() => {})
     }, SAVE_DEBOUNCE_MS)
   }, [])
   useEffect(
     () => () => {
       if (saveTimer.current != null) {
         window.clearTimeout(saveTimer.current)
-        setTabState(CODE_KEY, codeRef.current).catch(() => {})
+        const state = tabsStateRef.current
+        if (state) savePlaygroundTabs(state).catch(() => {})
       }
     },
     [],
   )
+
+  function updateTabs(updater: (prev: PlaygroundTabsState) => PlaygroundTabsState) {
+    setTabsState((prev) => {
+      if (!prev) return prev
+      const next = updater(prev)
+      tabsStateRef.current = next
+      return next
+    })
+    scheduleTabsSave()
+  }
+
+  const pushEntry = useCallback((kind: OutputKind, args: unknown[]) => {
+    const tabId = activeIdRef.current
+    if (!tabId) return
+    const id = nextEntryIdByTab.current.get(tabId) ?? 0
+    nextEntryIdByTab.current.set(tabId, id + 1)
+    setEntriesByTab((prev) => ({ ...prev, [tabId]: appendCapped(prev[tabId] ?? [], { id, kind, args }) }))
+  }, [])
+
+  // The shared machinery behind `jsPlayground.readKey/readLine/readText` (below): append one new, not-yet-
+  // answered prompt entry, to the *currently active* tab's own output pane, and hand back a Promise that
+  // resolves — with whatever `completePrompt` is later given for this exact entry — once the person
+  // actually answers it through the real input the entry's own row renders.
+  const requestPrompt = useCallback(<T,>(kind: PromptEntry['kind']): Promise<T> => {
+    return new Promise<T>((resolve) => {
+      const tabId = activeIdRef.current
+      if (!tabId) return
+      const id = nextEntryIdByTab.current.get(tabId) ?? 0
+      nextEntryIdByTab.current.set(tabId, id + 1)
+      pendingPromptsRef.current.set(id, resolve as (value: unknown) => void)
+      setEntriesByTab((prev) => ({ ...prev, [tabId]: appendCapped(prev[tabId] ?? [], { id, kind, done: false }) }))
+    })
+  }, [])
+
+  const completePrompt = useCallback((tabId: string, id: number, result: unknown, display: string) => {
+    const resolve = pendingPromptsRef.current.get(id)
+    pendingPromptsRef.current.delete(id)
+    resolve?.(result)
+    setEntriesByTab((prev) => ({ ...prev, [tabId]: (prev[tabId] ?? []).map((e) => (e.id === id ? { ...e, done: true, display } : e)) }))
+  }, [])
+
+  const readKey = useCallback(() => requestPrompt<KeyResult>('prompt-key'), [requestPrompt])
+  const readLine = useCallback(() => requestPrompt<string>('prompt-line'), [requestPrompt])
+  const readText = useCallback(() => requestPrompt<string>('prompt-text'), [requestPrompt])
+
+  // Loads this *window-tab's own* persisted internal tabs and layout together, once, before anything
+  // renders. `loadPlaygroundTabs` itself handles the migration from an install's old, single-code key.
+  useEffect(() => {
+    let cancelled = false
+    Promise.all([loadPlaygroundTabs(), getTabState<FourPanelLayoutState>(LAYOUT_KEY)]).then(([loaded, savedLayout]) => {
+      if (cancelled) return
+      tabsStateRef.current = loaded
+      layoutInitialRef.current = savedLayout
+      setTabsState(loaded)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const handleCodeChange = useCallback((tabId: string, value: string) => {
+    updateTabs((prev) => ({ ...prev, tabs: prev.tabs.map((t) => (t.id === tabId ? { ...t, code: value } : t)) }))
+  }, [])
 
   // The same debounced-save shape as the code above, for the combined `{mode, grid, row}` layout blob —
   // fired by `FourPanelGrid`'s own `onChange` (below), never given the new value directly: it reads it back
@@ -301,46 +328,44 @@ export default function JsPlaygroundApp() {
 
   // Sets up the globals a running script can call back into (see `lib/scriptTagRunner.ts`'s own doc comment
   // for `run`'s exact semantics), then loads the saved profiles and — if one is starred as the one that runs
-  // automatically — runs its code once, right away: "whenever a new playground is opened," the same thing a
-  // reload of this same page already means (there's no separate "has the init already run this session" flag
-  // to track — a reload is as much "opening a fresh playground" as a brand-new window is). Deliberately one
-  // combined effect, not two: the global has to exist *before* the profile's own code could possibly try to
-  // call back into it.
+  // automatically — runs its code once, right away: "the profile js code should be the same for all tabs...
+  // and should execute only once when the window (or window tab) first opens," asked for directly — this
+  // already was, and still is, tied to the *window*'s own mount, never to any one internal tab, so adding
+  // internal tabs changes nothing here.
   //
-  // `jsPlayground` is a property of the shared `window.<name>` namespace (default `"ayran"`, the same object
-  // `markdown.rs`'s own bootstrap script creates for its own, unrelated purpose — `window.ayran = window.ayran
-  // || {}` — reused here rather than a second bare global of its own, asked for directly: "the jsPlayground
-  // object should not be a global object, but live as a property on the ayran global object"), **not** a bare
-  // `window.jsPlayground` — the namespace's own name has to be fetched first (`getAyranGlobalName`, the
-  // generic `get_global_setting` read every window already has, since the dedicated `get_ayran_global_name`
-  // command is admin-only at the capability level and would be refused outright for this window).
-  //
-  // `terminal` wraps `terminalRef` fresh, every call reading `terminalRef.current` at call time (never a
-  // stale snapshot) — the panel mounts a moment after this effect runs, so a call made the instant the
-  // namespace exists would otherwise race the ref not being attached yet; reading it lazily, per call, is
-  // what makes that race harmless.
+  // `jsPlayground` is a property of the shared `window.<name>` namespace (default `"ayran"`). Every method
+  // below resolves against whichever internal tab is **currently active**, read fresh at call time
+  // (`activeIdRef.current`) — the same lazy-ref pattern this object already used for a single terminal/
+  // custom-panel, now extended to picking *which* tab's own terminal/panel/output to reach. **A disclosed
+  // trade-off, not an oversight**: code still running in the background from a tab that's since been
+  // switched away from (an old `setInterval`, a still-pending `.then()`) keeps calling back into whichever
+  // tab is current *now*, not the tab it was started from — the same spirit as this file's own, already-
+  // accepted "an old setInterval is left running, undisturbed, after a fresh Run" gap, just one level
+  // broader now that there's more than one tab's worth of panels for it to land on.
   useEffect(() => {
     let cancelled = false
     let namespaceName: string | null = null
     const terminal = {
-      resize: (cols: number, rows: number) => terminalRef.current?.resize(cols, rows),
-      setCell: (row: number, col: number, ch?: string, fg?: string, bg?: string) => terminalRef.current?.setCell(row, col, ch, fg, bg),
-      getCell: (row: number, col: number) => terminalRef.current?.getCell(row, col) ?? null,
-      clear: (fg?: string, bg?: string) => terminalRef.current?.clear(fg, bg),
-      setCaret: (row: number, col: number) => terminalRef.current?.setCaret(row, col),
-      showCaret: (show: boolean) => terminalRef.current?.showCaret(show),
-      setSelection: (startRow: number, startCol: number, endRow: number, endCol: number) => terminalRef.current?.setSelection(startRow, startCol, endRow, endCol),
-      clearSelection: () => terminalRef.current?.clearSelection(),
-      getSize: () => terminalRef.current?.getSize() ?? { cols: 0, rows: 0 },
-      focus: () => terminalRef.current?.focus(),
-      onKeyDown: (handler: (e: TerminalKeyEvent) => void) => terminalRef.current?.onKeyDown(handler) ?? (() => {}),
-      getDefaultColors: () => terminalRef.current?.getDefaultColors() ?? { foreground: '#000000', background: '#ffffff' },
+      resize: (cols: number, rows: number) => terminalHandles.current.get(activeIdRef.current ?? '')?.resize(cols, rows),
+      setCell: (row: number, col: number, ch?: string, fg?: string, bg?: string) => terminalHandles.current.get(activeIdRef.current ?? '')?.setCell(row, col, ch, fg, bg),
+      getCell: (row: number, col: number) => terminalHandles.current.get(activeIdRef.current ?? '')?.getCell(row, col) ?? null,
+      clear: (fg?: string, bg?: string) => terminalHandles.current.get(activeIdRef.current ?? '')?.clear(fg, bg),
+      setCaret: (row: number, col: number) => terminalHandles.current.get(activeIdRef.current ?? '')?.setCaret(row, col),
+      showCaret: (show: boolean) => terminalHandles.current.get(activeIdRef.current ?? '')?.showCaret(show),
+      setSelection: (startRow: number, startCol: number, endRow: number, endCol: number) => terminalHandles.current.get(activeIdRef.current ?? '')?.setSelection(startRow, startCol, endRow, endCol),
+      clearSelection: () => terminalHandles.current.get(activeIdRef.current ?? '')?.clearSelection(),
+      getSize: () => terminalHandles.current.get(activeIdRef.current ?? '')?.getSize() ?? { cols: 0, rows: 0 },
+      focus: () => terminalHandles.current.get(activeIdRef.current ?? '')?.focus(),
+      onKeyDown: (handler: (e: TerminalKeyEvent) => void) => terminalHandles.current.get(activeIdRef.current ?? '')?.onKeyDown(handler) ?? (() => {}),
+      getDefaultColors: () => terminalHandles.current.get(activeIdRef.current ?? '')?.getDefaultColors() ?? { foreground: '#000000', background: '#ffffff' },
     }
-    // The fourth panel's own API — the node itself is the module-level singleton above, never recreated
-    // here; `focus()` is the one extra convenience `jsPlayground.terminal.focus()` already has too.
+    // The fourth panel's own API — the node itself is one of the module-level map's own entries, never
+    // recreated here; `focus()` is the one extra convenience `jsPlayground.terminal.focus()` already has.
     const panel = {
-      root: customPanelRoot,
-      focus: () => customPanelRoot.focus(),
+      get root() {
+        return getOrCreateCustomPanelNode(activeIdRef.current ?? '')
+      },
+      focus: () => getOrCreateCustomPanelNode(activeIdRef.current ?? '').focus(),
     }
     // "All actions performed by this app should be available as api on the jsPlayground object" — the
     // strips' own arrows and drag handles, mirrored one for one through `gridRef`, read lazily per call
@@ -373,7 +398,10 @@ export default function JsPlaygroundApp() {
       run: runScript,
       readFile: (root: string, path: string) => readTextFile(root, path),
       readFilenFile: (userId: number, path: string) => filenReadFile(userId, path).then((bytes) => new TextDecoder().decode(bytes)),
-      setCode: (value: string) => handleChange(value),
+      setCode: (value: string) => {
+        const tabId = activeIdRef.current
+        if (tabId) handleCodeChange(tabId, value)
+      },
       readKey,
       readLine,
       readText,
@@ -410,7 +438,7 @@ export default function JsPlaygroundApp() {
         if (w[namespaceName]) delete w[namespaceName]!.jsPlayground
       }
     }
-  }, [handleChange, readKey, readLine, readText])
+  }, [handleCodeChange, readKey, readLine, readText])
 
   // Console interception and uncaught-error/unhandled-rejection capture both stay active for this page's
   // whole lifetime, not just while a run is in flight — a `setTimeout`/`setInterval`/`.then()` the typed
@@ -467,40 +495,35 @@ export default function JsPlaygroundApp() {
     }
   }, [pushEntry])
 
-  // Keeps the output pane scrolled to whatever just printed, the same "follow the newest line" behaviour
-  // any console/terminal has.
+  // Keeps each tab's own output pane scrolled to whatever just printed *in it* — the same "follow the
+  // newest line" behaviour any console/terminal has, now per tab.
   useEffect(() => {
-    const el = outputRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [entries])
+    for (const el of outputElByTab.current.values()) {
+      el.scrollTop = el.scrollHeight
+    }
+  }, [entriesByTab])
 
-  // The top-level Run action: clears the pane first (the one place in this file that does — a nested
-  // `jsPlayground.run(...)` call, or a profile's own auto-run, never clears what's already printed, only
-  // this one, the person's own explicit "start over" gesture). `runScript` itself is what actually replaces
-  // whatever script element is currently inserted, whether that was a profile's own init code, an earlier
-  // Run, or a nested call — see its own doc comment. Clearing does **not** resolve or reject whatever prompt
-  // was still pending — a disclosed, accepted gap (see CLAUDE.md): the old script's own `await
-  // jsPlayground.readLine()` is left hanging, the same way an old `setInterval` it scheduled is already left
-  // running after a fresh Run, undisturbed by this file's own existing design.
+  // The top-level Run action: runs the *active* tab's own code, clearing *that tab's own* output pane first
+  // (the one place in this file that does — a nested `jsPlayground.run(...)` call, or a profile's own
+  // auto-run, never clears what's already printed, only this one, the person's own explicit "start over"
+  // gesture). `runScript` itself is what actually replaces whatever script element is currently inserted,
+  // whether that was a profile's own init code, an earlier Run, or a nested call — see its own doc comment.
   const run = useCallback(() => {
-    const src = codeRef.current
-    if (!src.trim()) return
-    setEntries([])
-    nextEntryId.current = 0
-    runScript(src)
+    const tabId = activeIdRef.current
+    const tab = tabsStateRef.current?.tabs.find((t) => t.id === tabId)
+    if (!tab || !tabId || !tab.code.trim()) return
+    nextEntryIdByTab.current.set(tabId, 0)
+    setEntriesByTab((prev) => ({ ...prev, [tabId]: [] }))
+    runScript(tab.code)
   }, [])
 
   // Ctrl+Shift+Enter, not the more common bare Ctrl+Enter — checked directly against the actual bundled
   // editors before picking it: CodeMirror's `basicSetup` binds `Mod-Enter` to `insertBlankLine` by default
   // (`@codemirror/commands`'s `defaultKeymap`), so a plain Ctrl+Enter would also insert a blank line in the
   // editor on top of running the code on Android/mobile. Ctrl+Shift+Enter isn't claimed by anything in
-  // either bundled editor (Monaco's bare `editor.api` core ships none of its contrib keybindings — see
-  // `MonacoCodeEditor.tsx`'s own doc comment — and CodeMirror's bundled keymaps have no `Shift-Mod-Enter`
-  // entry either), so the window-level listener here is the only thing that ever reacts to it. Ignored while
-  // the profile editor view is open — that one has its own Ctrl+S, and Ctrl+Shift+Enter there would run the
-  // *main* editor's code behind it, not the profile being edited — and while a prompt's own live input has
-  // the focus (`isTypingTarget`), so answering a `readLine()`/`readText()` prompt can never accidentally
-  // re-run the whole script out from under its own still-pending Promise.
+  // either bundled editor. Ignored while the profile editor view is open, and while a prompt's own live
+  // input has the focus (`isTypingTarget`), so answering a `readLine()`/`readText()` prompt can never
+  // accidentally re-run the whole script out from under its own still-pending Promise.
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (editingProfileRef.current || isTypingTarget(e.target)) return
@@ -513,36 +536,162 @@ export default function JsPlaygroundApp() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [run])
 
-  // Ctrl+Alt+1/2/3/4 focus the editor / the terminal panel / the output pane / the custom panel — asked for
-  // directly ("shortcuts for focusing each of the 3 panels," extended to a natural Ctrl+Alt+4 once a fourth
-  // panel existed to focus). Checked directly, the same way Ctrl+Shift+Enter above already was,
-  // against both bundled editors' real keymaps before picking it: neither Monaco's bare core nor
-  // CodeMirror's bundled `@codemirror/commands` keymap binds anything on Ctrl+Alt+1/2/3. Registered on the
-  // *capture* phase — the same "must win regardless of what currently has the focus" guarantee this app's
-  // own keyboard-handling history already established for a shortcut meant to reach across widgets (CLAUDE.md's
-  // "ArrowDown/ArrowUp between a page's own top row...") — even though nothing here is actually known to
-  // conflict with it, so the shortcut can't ever be shadowed by a future change to either editor's keymap.
+  // Ctrl+Alt+1/2/3/4 focus the editor / the terminal panel / the output pane / the custom panel — of the
+  // *active* tab. Registered on the capture phase — the same "must win regardless of what currently has the
+  // focus" guarantee this app's own keyboard-handling history already established.
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (editingProfileRef.current) return
       if (!(e.ctrlKey || e.metaKey) || !e.altKey || e.shiftKey) return
+      const tabId = activeIdRef.current ?? ''
       if (e.key === '1') {
         e.preventDefault()
-        jsEditorRef.current?.focus()
+        editorHandles.current.get(tabId)?.focus()
       } else if (e.key === '2') {
         e.preventDefault()
-        terminalRef.current?.focus()
+        terminalHandles.current.get(tabId)?.focus()
       } else if (e.key === '3') {
         e.preventDefault()
-        outputRef.current?.focus()
+        outputElByTab.current.get(tabId)?.focus()
       } else if (e.key === '4') {
         e.preventDefault()
-        customPanelRoot.focus()
+        getOrCreateCustomPanelNode(tabId).focus()
       }
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [])
+
+  // ── The playground's own tabs: switch, add, close, save, discard, open from a file ───────────────────
+
+  const activateTab = useCallback((id: string) => {
+    updateTabs((prev) => (prev.activeId === id ? prev : { ...prev, activeId: id, previousId: prev.activeId }))
+  }, [])
+
+  const addTab = useCallback(() => {
+    updateTabs((prev) => {
+      const tab = makeBlankTab(prev.tabs.map((t) => t.name))
+      return { tabs: [...prev.tabs, tab], activeId: tab.id, previousId: prev.activeId }
+    })
+  }, [])
+
+  // Ctrl+Tab's own "swap the last two, reversed" toggle — "keep a 2 items history of tabs and when hitting
+  // that shortcut the 2 items history is reversed," asked for directly: switching *to* `previousId` is
+  // itself a switch, so `activateTab` naturally sets the new `previousId` to whatever was active a moment
+  // ago — which is exactly the tab this same shortcut, pressed again, should go right back to.
+  const toggleToPreviousTab = useCallback(() => {
+    const prev = tabsStateRef.current
+    if (prev?.previousId) activateTab(prev.previousId)
+  }, [activateTab])
+
+  function dropTabRuntimeState(id: string) {
+    editorHandles.current.delete(id)
+    terminalHandles.current.delete(id)
+    outputElByTab.current.delete(id)
+    nextEntryIdByTab.current.delete(id)
+    customPanelNodes.delete(id)
+    setEntriesByTab((prev) => {
+      if (!(id in prev)) return prev
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+  }
+
+  // "Closing a tab will only remove it from the view and from the list of tabs... but not delete the
+  // associated saved file," asked for directly — a plain filter, never touching anything on disk. Never
+  // leaves the window with zero tabs: closing the last one replaces it with a fresh blank one in the same
+  // stroke, the same safety net a brand-new window already gets.
+  const doCloseTab = useCallback((id: string) => {
+    updateTabs((prev) => {
+      const tabs = prev.tabs.filter((t) => t.id !== id)
+      if (tabs.length === 0) {
+        const fresh = makeBlankTab([])
+        return { tabs: [fresh], activeId: fresh.id, previousId: null }
+      }
+      const activeId = prev.activeId === id ? (prev.previousId && prev.previousId !== id && tabs.some((t) => t.id === prev.previousId) ? prev.previousId : tabs[0].id) : prev.activeId
+      const previousId = prev.previousId === id ? null : prev.previousId
+      return { tabs, activeId, previousId }
+    })
+    dropTabRuntimeState(id)
+  }, [])
+
+  // "A tab can be closed with or without saving current changes," asked for directly — a clean tab (or one
+  // with no content at all) closes at once; a dirty one asks first (`CloseTabModal`, below).
+  const requestCloseTab = useCallback((id: string) => {
+    const tab = tabsStateRef.current?.tabs.find((t) => t.id === id)
+    if (!tab) return
+    if (isTabDirty(tab)) setClosingTabId(id)
+    else doCloseTab(id)
+  }, [doCloseTab])
+
+  function updateTabAfterSave(id: string, name: string, root: string, fileName: string, code: string) {
+    updateTabs((prev) => ({ ...prev, tabs: prev.tabs.map((t) => (t.id === id ? { ...t, name, saved: { root, name: fileName }, savedCode: code } : t)) }))
+  }
+
+  // Opens the save flow for a tab: an already-linked tab's own re-save needs no name, no folder, no
+  // confirmation at all — it just writes straight back to the same file, and finishes synchronously
+  // (returns `true`). A never-saved tab needs a directory first (asked for, lazily, the first time it's
+  // actually needed — "a directory previously picked by the user") and then its own name (`NamePromptModal`,
+  // below) — that part can't finish here, so this returns `false` and the real save happens once the person
+  // actually submits the name; `closeAfter` rides along for "Save and close" to act on once it does.
+  const saveTab = useCallback(async (id: string, closeAfter = false): Promise<boolean> => {
+    const tab = tabsStateRef.current?.tabs.find((t) => t.id === id)
+    if (!tab) return false
+    if (tab.saved) {
+      await writeSavedFile({ id: tab.saved.root, label: '' }, tab.saved.name, tab.code)
+      updateTabAfterSave(id, tab.name, tab.saved.root, tab.saved.name, tab.code)
+      return true
+    }
+    const dir = await getSaveDirectory()
+    if (!dir) {
+      const picked = await pickNewSaveDirectory()
+      if (!picked) return false
+    }
+    setSavePrompt({ id, closeAfter })
+    return false
+  }, [])
+
+  // "There should be an option to discard current changes for tabs that have been saved to files" — exactly
+  // that scope, word for word: a tab with no saved file at all has nothing to discard back *to*, so this is
+  // simply unavailable for one (the UI already disables it then). Re-reads the file fresh from disk rather
+  // than trusting an in-memory cache of it, the same honesty every other "discard" in this app already has.
+  const discardTab = useCallback(async (id: string) => {
+    const tab = tabsStateRef.current?.tabs.find((t) => t.id === id)
+    if (!tab?.saved) return
+    const content = await readSavedFile({ id: tab.saved.root, label: '' }, tab.saved.name)
+    updateTabs((prev) => ({ ...prev, tabs: prev.tabs.map((t) => (t.id === id ? { ...t, code: content, savedCode: content } : t)) }))
+  }, [])
+
+  // Ctrl+T (open the tabs list) / Ctrl+W (close the active tab) / Ctrl+Shift+Backspace (discard the active
+  // tab's changes) / Ctrl+Tab (toggle to the previous tab) — asked for directly: "add keyboard shortcuts for
+  // close tab and discard current tab changes... a shortcut for toggling between the current and previous
+  // tab... keyboard shortcuts for opening the tabs list modal." The same `isTypingTarget` gate the existing
+  // Ctrl+Shift+Enter shortcut already uses, for the same reason (so answering a prompt's own input, or
+  // typing in the profile editor, is never interrupted by one of these).
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (editingProfileRef.current || isTypingTarget(e.target)) return
+      if (!(e.ctrlKey || e.metaKey)) return
+      if (!e.shiftKey && !e.altKey && e.key.toLowerCase() === 't') {
+        e.preventDefault()
+        setTabsModalOpen(true)
+      } else if (!e.shiftKey && !e.altKey && e.key.toLowerCase() === 'w') {
+        e.preventDefault()
+        const id = activeIdRef.current
+        if (id) requestCloseTab(id)
+      } else if (e.shiftKey && !e.altKey && e.key === 'Backspace') {
+        e.preventDefault()
+        const id = activeIdRef.current
+        if (id) discardTab(id).catch(() => {})
+      } else if (!e.shiftKey && !e.altKey && e.key === 'Tab') {
+        e.preventDefault()
+        toggleToPreviousTab()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [requestCloseTab, discardTab, toggleToPreviousTab])
 
   function openProfileEditor(profile: JsPlaygroundProfile) {
     setProfilesModalOpen(false)
@@ -551,14 +700,6 @@ export default function JsPlaygroundApp() {
   }
 
   const profileDirty = !!editingProfile && !!editingOriginal && (editingProfile.name !== editingOriginal.name || editingProfile.code !== editingOriginal.code)
-
-  // Kept in sync on every render (a plain assignment, not an effect — there's nothing to react to, just a
-  // value a stable callback below needs to read without being recreated on every keystroke): the same
-  // reason `codeRef`/`handleChange` above avoid re-registering the Ctrl+Shift+Enter listener on every
-  // keystroke, applied here so editing a profile's code doesn't churn the Ctrl+S listener the same way.
-  editingProfileRef.current = editingProfile
-  editingOriginalRef.current = editingOriginal
-  profilesRef.current = profiles
 
   const closeProfileEditor = useCallback(async () => {
     const dirty = !!editingProfileRef.current && !!editingOriginalRef.current && (editingProfileRef.current.name !== editingOriginalRef.current.name || editingProfileRef.current.code !== editingOriginalRef.current.code)
@@ -602,7 +743,7 @@ export default function JsPlaygroundApp() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [saveProfileEdits])
 
-  if (code === null) {
+  if (tabsState === null) {
     return <div className="js-playground-status muted">Loading…</div>
   }
 
@@ -630,20 +771,28 @@ export default function JsPlaygroundApp() {
   }
 
   const activeProfile = profiles?.profiles.find((p) => p.id === profiles.activeId) ?? null
+  const activeTab = tabsState.tabs.find((t) => t.id === tabsState.activeId) ?? tabsState.tabs[0]
+  const activeEntries = entriesByTab[activeTab.id] ?? []
+  const activeDirty = isTabDirty(activeTab)
 
   return (
     <div className="js-playground">
       <div className="js-playground-toolbar toolbar-actions" data-primary-actions>
-        <button type="button" className="js-playground-run" onClick={run} disabled={!code.trim()}>
+        <button type="button" className="js-playground-run" onClick={run} disabled={!activeTab.code.trim()}>
           <Play size={14} aria-hidden="true" />
           Run
         </button>
-        <IconButton icon={Eraser} label="Clear the output" onClick={() => setEntries([])} disabled={entries.length === 0} />
+        <IconButton icon={Eraser} label="Clear the output" onClick={() => setEntriesByTab((prev) => ({ ...prev, [activeTab.id]: [] }))} disabled={activeEntries.length === 0} />
         <IconButton
           icon={layoutMode === 'grid' ? Columns3 : LayoutGrid}
           label={layoutMode === 'grid' ? 'Switch to a single row of panels' : 'Switch to the 2×2 grid of panels'}
           onClick={() => gridRef.current?.setMode(layoutMode === 'grid' ? 'row' : 'grid')}
         />
+        <span className="js-playground-tab-name" title={activeTab.saved ? `Saved as ${activeTab.saved.name} in ${activeTab.saved.root}` : 'Not saved yet'}>
+          {activeTab.name}
+          {activeDirty && <span className="muted"> *</span>}
+        </span>
+        <IconButton icon={List} label="Tabs… (Ctrl+T)" onClick={() => setTabsModalOpen(true)} />
         <IconButton icon={Layers} label="Manage profiles…" onClick={() => setProfilesModalOpen(true)} />
         <IconButton icon={HelpCircle} label="What is this?" onClick={() => setHelpOpen(true)} />
         <span className="muted js-playground-hint">
@@ -654,35 +803,167 @@ export default function JsPlaygroundApp() {
         ref={gridRef}
         initial={layoutInitialRef.current}
         onChange={handleLayoutChange}
-        topLeft={<CodeEditor ref={jsEditorRef} value={code} onChange={handleChange} fileName="playground.js" />}
-        bottomLeft={<TerminalPanel ref={terminalRef} />}
-        topRight={
-          <div className="js-playground-output-pane">
-            <div className="js-playground-output" ref={outputRef} tabIndex={0} aria-label="Output and prompts">
-              {entries.length === 0 ? (
-                <p className="muted js-playground-output-empty">Nothing printed yet. Press Run (or Ctrl+Shift+Enter) to execute the code.</p>
-              ) : (
-                entries.map((entry) =>
-                  isPromptEntry(entry) ? (
-                    <div key={entry.id} className="js-playground-output-entry js-playground-output-prompt">
-                      <PromptRow entry={entry} onComplete={completePrompt} />
-                    </div>
-                  ) : (
-                    <div key={entry.id} className={`js-playground-output-entry js-playground-output-${entry.kind}`}>
-                      {entry.args.map((arg, i) => (
-                        <span key={i} className="js-playground-output-arg">
-                          <ConsoleValue value={arg} topLevel />
-                        </span>
-                      ))}
-                    </div>
-                  ),
-                )
-              )}
-            </div>
-          </div>
+        topLeft={
+          <>
+            {tabsState.tabs.map((tab) => (
+              <div key={tab.id} className={tab.id === tabsState.activeId ? 'js-playground-tab-slot-active' : 'js-playground-tab-slot-hidden'}>
+                <CodeEditor
+                  ref={(h) => {
+                    if (h) editorHandles.current.set(tab.id, h)
+                    else editorHandles.current.delete(tab.id)
+                  }}
+                  value={tab.code}
+                  onChange={(value) => handleCodeChange(tab.id, value)}
+                  fileName="playground.js"
+                />
+              </div>
+            ))}
+          </>
         }
-        bottomRight={<CustomPanelHost />}
+        bottomLeft={
+          <>
+            {tabsState.tabs.map((tab) => (
+              <div key={tab.id} className={tab.id === tabsState.activeId ? 'js-playground-tab-slot-active' : 'js-playground-tab-slot-hidden'}>
+                <TerminalPanel
+                  ref={(h) => {
+                    if (h) terminalHandles.current.set(tab.id, h)
+                    else terminalHandles.current.delete(tab.id)
+                  }}
+                />
+              </div>
+            ))}
+          </>
+        }
+        topRight={
+          <>
+            {tabsState.tabs.map((tab) => {
+              const entries = entriesByTab[tab.id] ?? []
+              return (
+                <div key={tab.id} className={tab.id === tabsState.activeId ? 'js-playground-tab-slot-active' : 'js-playground-tab-slot-hidden'}>
+                  <div className="js-playground-output-pane">
+                    <div
+                      className="js-playground-output"
+                      ref={(el) => {
+                        if (el) outputElByTab.current.set(tab.id, el)
+                        else outputElByTab.current.delete(tab.id)
+                      }}
+                      tabIndex={0}
+                      aria-label="Output and prompts"
+                    >
+                      {entries.length === 0 ? (
+                        <p className="muted js-playground-output-empty">Nothing printed yet. Press Run (or Ctrl+Shift+Enter) to execute the code.</p>
+                      ) : (
+                        entries.map((entry) =>
+                          isPromptEntry(entry) ? (
+                            <div key={entry.id} className="js-playground-output-entry js-playground-output-prompt">
+                              <PromptRow entry={entry} onComplete={(id, result, display) => completePrompt(tab.id, id, result, display)} />
+                            </div>
+                          ) : (
+                            <div key={entry.id} className={`js-playground-output-entry js-playground-output-${entry.kind}`}>
+                              {entry.args.map((arg, i) => (
+                                <span key={i} className="js-playground-output-arg">
+                                  <ConsoleValue value={arg} topLevel />
+                                </span>
+                              ))}
+                            </div>
+                          ),
+                        )
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
+          </>
+        }
+        bottomRight={
+          <>
+            {tabsState.tabs.map((tab) => (
+              <div key={tab.id} className={tab.id === tabsState.activeId ? 'js-playground-tab-slot-active' : 'js-playground-tab-slot-hidden'}>
+                <CustomPanelHost tabId={tab.id} />
+              </div>
+            ))}
+          </>
+        }
       />
+      {tabsModalOpen && (
+        <TabsModal
+          tabs={tabsState.tabs}
+          activeId={tabsState.activeId}
+          onReorder={(tabs) => updateTabs((prev) => ({ ...prev, tabs }))}
+          onActivate={activateTab}
+          onAdd={addTab}
+          onSave={(id) => saveTab(id).catch(() => {})}
+          onDiscard={(id) => discardTab(id).catch(() => {})}
+          onOpenFromFile={(id) => setOpeningIntoTabId(id)}
+          onCloseTab={requestCloseTab}
+          onClose={() => setTabsModalOpen(false)}
+          nestedModalOpen={savePrompt !== null || openingIntoTabId !== null || closingTabId !== null}
+        />
+      )}
+      {savePrompt && (
+        <NamePromptModal
+          title="Save this tab as…"
+          label="Name"
+          initialValue={tabsState.tabs.find((t) => t.id === savePrompt.id)?.name ?? ''}
+          validate={(name) => {
+            if (!name) return 'Type a name.'
+            if (!sanitizeTabName(name)) return 'That name has no valid characters left.'
+            return null
+          }}
+          onSubmit={async (name) => {
+            const { id, closeAfter } = savePrompt
+            const tab = tabsStateRef.current?.tabs.find((t) => t.id === id)
+            const dir = await getSaveDirectory()
+            if (!tab || !dir) throw new Error('No save folder is set.')
+            const sanitized = sanitizeTabName(name)
+            const fileName = fileNameForTabName(sanitized)
+            const alreadyThisTabsOwnFile = tab.saved && tab.saved.root === dir.id && tab.saved.name === fileName
+            if (!alreadyThisTabsOwnFile && (await savedFileExists(dir, fileName))) {
+              if (!(await confirm(`"${fileName}" already exists in ${dir.label}. Replace it?`))) return
+            }
+            await writeSavedFile(dir, fileName, tab.code)
+            updateTabAfterSave(id, sanitized, dir.id, fileName, tab.code)
+            setSavePrompt(null)
+            if (closeAfter) doCloseTab(id)
+          }}
+          onClose={() => setSavePrompt(null)}
+        />
+      )}
+      {openingIntoTabId && (
+        <OpenFromFileModal
+          onOpen={(root: FileRoot, name, content) => {
+            const id = openingIntoTabId
+            updateTabs((prev) => ({
+              ...prev,
+              tabs: prev.tabs.map((t) => (t.id === id ? { ...t, name: sanitizeTabName(name.replace(/\.(js|mjs|cjs)$/i, '')) || name, code: content, saved: { root: root.id, name }, savedCode: content } : t)),
+            }))
+          }}
+          onClose={() => setOpeningIntoTabId(null)}
+        />
+      )}
+      {closingTabId && (
+        <CloseTabModal
+          name={tabsState.tabs.find((t) => t.id === closingTabId)?.name ?? ''}
+          onSaveAndClose={async () => {
+            const id = closingTabId
+            setClosingTabId(null)
+            // `saveTab(id, true)` returns `true` the instant it has *actually* finished saving (an
+            // already-linked tab, straight to its own file) — close right away. For a never-saved tab it
+            // returns `false` having only opened `NamePromptModal` so far; `closeAfter` rides along inside
+            // `savePrompt` and it's *that* modal's own `onSubmit`, above, which closes the tab once the
+            // real save has actually happened.
+            const finishedSynchronously = await saveTab(id, true)
+            if (finishedSynchronously) doCloseTab(id)
+          }}
+          onCloseWithoutSaving={() => {
+            const id = closingTabId
+            setClosingTabId(null)
+            doCloseTab(id)
+          }}
+          onCancel={() => setClosingTabId(null)}
+        />
+      )}
       {profilesModalOpen && profiles && (
         <ProfilesModal
           profiles={profiles}
@@ -713,8 +994,8 @@ export default function JsPlaygroundApp() {
               the same "no `eval`" mechanism — see CLAUDE.md's "JS Playground").
             </li>
             <li>
-              <code>{ayranName}.jsPlayground.setCode(code)</code> — replaces the text in the editor above (the code can rewrite itself; it keeps running
-              until you press Run or call <code>run(...)</code> again).
+              <code>{ayranName}.jsPlayground.setCode(code)</code> — replaces the text in the *active tab's own* editor (the code can rewrite itself; it
+              keeps running until you press Run or call <code>run(...)</code> again).
             </li>
             <li>
               <code>{ayranName}.jsPlayground.readFile(root, path)</code> — reads a local file as text (<code>root</code> is <code>'user'</code> for the user
@@ -725,13 +1006,13 @@ export default function JsPlaygroundApp() {
             </li>
             <li>
               <code>{ayranName}.jsPlayground.readKey()</code> / <code>readLine()</code> / <code>readText()</code> — each shows an interactive line in the
-              output pane and returns a <code>Promise</code>: <code>readKey()</code> resolves the instant any key is pressed, with its modifiers (
-              <code>{'{ key, code, ctrlKey, shiftKey, altKey, metaKey }'}</code>); <code>readLine()</code> shows a one-line box and resolves on{' '}
+              *active tab's own* output pane and returns a <code>Promise</code>: <code>readKey()</code> resolves the instant any key is pressed, with its
+              modifiers (<code>{'{ key, code, ctrlKey, shiftKey, altKey, metaKey }'}</code>); <code>readLine()</code> shows a one-line box and resolves on{' '}
               <strong>Enter</strong>, with what was typed; <code>readText()</code> shows a multi-line box and resolves on <strong>Shift+Enter</strong> (plain
               Enter adds a new line, same as usual).
             </li>
             <li>
-              <code>{ayranName}.jsPlayground.terminal</code> — a fully controllable panel below the editor: <code>setCell(row, col, ch, fg, bg)</code>,{' '}
+              <code>{ayranName}.jsPlayground.terminal</code> — the *active tab's own* fully controllable panel: <code>setCell(row, col, ch, fg, bg)</code>,{' '}
               <code>getCell(row, col)</code>, <code>clear(fg, bg)</code>, <code>resize(cols, rows)</code>, <code>setCaret(row, col)</code>,{' '}
               <code>showCaret(bool)</code>, <code>setSelection(startRow, startCol, endRow, endCol)</code>, <code>clearSelection()</code>,{' '}
               <code>getSize()</code>, <code>focus()</code>, <code>onKeyDown(handler)</code> (returns an unsubscribe function) for every keypress while it
@@ -739,18 +1020,16 @@ export default function JsPlaygroundApp() {
               panel's own current colors, resolved live from the active theme, in the same shape <code>setCell</code>'s own <code>fg</code>/<code>bg</code>
               already take). With <strong>no</strong> <code>onKeyDown</code> handler registered at all, the panel falls back to a minimal built-in default —
               a printable character echoes at the caret and advances it, Backspace erases the character behind it, Enter moves to the start of the next row
-              — so plain typing already works before any code runs. The moment you register even one handler, that default steps aside completely: caret
-              movement, echoing, anything else is then entirely up to your own handler, exactly the kind of flexibility a terminal emulator has, with none
-              of the behavior built in beyond that one convenience.
+              — so plain typing already works before any code runs. The moment you register even one handler, that default steps aside completely.
             </li>
             <li>
-              <code>{ayranName}.jsPlayground.panel.root</code> — the fourth panel, bottom-right: a real, plain <code>HTMLDivElement</code>, created once
-              when this window first loaded and living for as long as it does (not tied to this page's own React components) — not an iframe, because
-              there's no isolation boundary to add: this code already runs in the same document, so <code>panel.root.innerHTML = …</code>,{' '}
-              <code>panel.root.appendChild(…)</code> and attaching your own event listeners are all it takes. A <code>&lt;script&gt;</code> tag written
-              into its <code>innerHTML</code> won't run on its own (ordinary DOM behavior) — for logic, just keep writing JavaScript, the same code that
-              already has <code>panel.root</code> in scope. <code>panel.focus()</code> gives it the focus. No CSS isolation either: a <code>&lt;style&gt;</code>{' '}
-              tag anywhere, this panel included, affects the whole page.
+              <code>{ayranName}.jsPlayground.panel.root</code> — the *active tab's own* fourth panel, bottom-right: a real, plain{' '}
+              <code>HTMLDivElement</code>, created once the first time that tab is shown and living for as long as the tab itself does (not tied to this
+              page's own React components) — not an iframe, because there's no isolation boundary to add: this code already runs in the same document, so{' '}
+              <code>panel.root.innerHTML = …</code>, <code>panel.root.appendChild(…)</code> and attaching your own event listeners are all it takes. A{' '}
+              <code>&lt;script&gt;</code> tag written into its <code>innerHTML</code> won't run on its own (ordinary DOM behavior) — for logic, just keep
+              writing JavaScript, the same code that already has <code>panel.root</code> in scope. <code>panel.focus()</code> gives it the focus. No CSS
+              isolation either: a <code>&lt;style&gt;</code> tag anywhere, this panel included, affects the whole page.
             </li>
             <li>
               <code>{ayranName}.jsPlayground.layout</code> — the panel layout the strips between the panels already offer, as calls. Two modes:{' '}
@@ -763,8 +1042,7 @@ export default function JsPlaygroundApp() {
               <code>{'{ hidden: [d0,d1,d2], weights: [w0,w1,w2,w3] }'}</code>), <code>setWeights([w0,w1,w2,w3])</code>,{' '}
               <code>setDividerHidden(divider, 'none'|'left'|'right')</code>, and <code>pressLeftArrow(divider)</code> / <code>pressRightArrow(divider)</code>{' '}
               (<code>divider</code> is <code>0</code>, <code>1</code> or <code>2</code> — between panels 0↔1, 1↔2, 2↔3) — the same cycle rule, scoped to
-              one divider's own two neighbors instead of a whole half of the grid (see CLAUDE.md's "The JS Playground's fourth panel..." for the exact
-              rule, and why it generalizes this way).
+              one divider's own two neighbors instead of a whole half of the grid.
             </li>
           </ul>
           <p className="muted">
@@ -775,8 +1053,14 @@ export default function JsPlaygroundApp() {
             is sandboxed away from it.
           </p>
           <p className="muted">
-            The code, the active profile and the panel layout are all saved **per tab** — a different tab of this same window (the admin's own "new tab"/
-            "clone tab") has its own, independent copy of each; the library of saved profiles itself (Manage profiles…) is shared by every tab.
+            <strong>Tabs</strong> (<strong>Ctrl+T</strong> to list them): each has its own code, output pane, terminal and custom panel, all kept alive at
+            once — switching never loses anything. Only *which* tab is active at the moment any of the API above is called decides what it reaches.{' '}
+            <strong>Ctrl+W</strong> closes the active tab (asking first if it has unsaved changes); <strong>Ctrl+Shift+Backspace</strong> discards the active
+            tab's changes back to its last saved version (only when it has one); <strong>Ctrl+Tab</strong> swaps to whichever tab was active just before this
+            one. Saving a tab for the first time asks for a name and a folder (remembered from then on for every tab); "Open from a saved file…" loads one
+            of those files into a tab, in place. A tab's own code, name and saved-file link, and the panel layout, are all saved **per window-tab** — a
+            different tab of this same window (the admin's own "new tab"/"clone tab") has its own, independent set of playground tabs; the library of saved
+            profiles itself (Manage profiles…), and the one remembered save folder, are shared by every window-tab.
           </p>
           <p className="muted">
             <strong>Ctrl+Alt+1</strong> / <strong>Ctrl+Alt+2</strong> / <strong>Ctrl+Alt+3</strong> / <strong>Ctrl+Alt+4</strong> focus the editor / the

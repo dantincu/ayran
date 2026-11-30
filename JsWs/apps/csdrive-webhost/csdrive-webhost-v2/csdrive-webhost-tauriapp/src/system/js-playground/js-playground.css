@@ -28,6 +28,34 @@
   margin-left: auto;
 }
 
+/* The internal tabs feature — "the list of tabs won't be visible all the time, like in a regular tab
+   control, only the name of the current tab will be shown at the top," asked for directly: a plain label,
+   not a button, in the toolbar's own flow — opening the full list (`TabsModal.tsx`) is the icon button right
+   after it. The `*` for unsaved changes reuses `.muted`, the same quiet-but-visible treatment a secondary
+   detail already gets elsewhere in this app. */
+.js-playground-tab-name {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+}
+
+/* Every internal tab's own editor/terminal/output/custom-panel stays mounted at all times — "each tab will
+   have its own js code, its own output pane and the same with the other 2 panels," switching never loses
+   any of it (Monaco's undo history, the terminal's own grid, the custom panel's own DOM content) — only
+   which one is *shown* changes, the identical "toggle a style, never unmount" shape `FourPanelGrid.tsx`'s
+   own grid/row mode switch already uses. `display: contents` makes the wrapper itself disappear from the
+   box model, so its one child lays out exactly as if it were a direct child of the grid cell, same as
+   before internal tabs existed; `display: none` fully removes the hidden tab's own slot from layout. */
+.js-playground-tab-slot-active {
+  display: contents;
+}
+
+.js-playground-tab-slot-hidden {
+  display: none;
+}
+
 .js-playground-panes {
   flex: 1;
   min-height: 0;

@@ -179,6 +179,14 @@ text box in the app.
 | **Ctrl+Alt+2** | Focuses the **terminal panel** (below the editor — see its own entry just below). |
 | **Ctrl+Alt+3** | Focuses the **output pane** (the log and the prompts below). |
 | **Ctrl+Alt+4** | Focuses the **custom panel** (bottom-right — see its own entry below). |
+| **Ctrl+T** | Opens the popup listing every internal tab (name/code/output/terminal/custom-panel, all independent) — the same as the toolbar's own **Tabs…** button. |
+| **Ctrl+W** | Closes the active internal tab. Asks first only if it has unsaved changes (Cancel / Close without saving / Save and close). |
+| **Ctrl+Shift+Backspace** | Discards the active internal tab's unsaved changes, reverting it to its last-saved content (only while it's both saved and dirty). |
+| **Ctrl+Tab** | Swaps to the *previous* internal tab, and swaps back on a second press — a 2-item history, reversed each time. |
+
+The tabs popup itself takes the regular list keys (Up/Down/Home/End/Page Up/Down, Enter to switch to the
+focused tab) once nothing else is open on top of it (a save-as prompt, "Open from a saved file…", or the
+close-tab confirmation each take over the list keys for themselves while they're open).
 
 `window.<name>.jsPlayground.readKey()` / `readLine()` / `readText()` each show one interactive line in the output pane:
 
@@ -201,6 +209,8 @@ Ctrl+S/Ctrl+Enter), `src/lib/chords.ts` and `src/components/ChordHost.tsx` (the 
 `src/components/Pagination.tsx`, `src/components/CodeEditor.tsx` (Alt+J, giving an editor the focus),
 `src/system/notes/InsertCustomTextModal.tsx` (its own Alt+J, scoped to the variable-filling popup),
 `src/system/notes/CreateImageFromClipboardModal.tsx` (Ctrl+N) and
-`src/system/js-playground/JsPlaygroundApp.tsx` (Ctrl+Shift+Enter, Ctrl+S while editing a profile, and Ctrl+Alt+1/2/3/4 to focus each of the four panels;
+`src/system/js-playground/JsPlaygroundApp.tsx` (Ctrl+Shift+Enter, Ctrl+S while editing a profile, Ctrl+Alt+1/2/3/4 to focus each of the four panels,
+and Ctrl+T/Ctrl+W/Ctrl+Shift+Backspace/Ctrl+Tab for the internal tabs), `src/system/js-playground/TabsModal.tsx`
+(the tabs popup's own list-keyboard navigation) and
 `src/system/js-playground/TerminalPanel.tsx` for the terminal panel's own raw keydown forwarding) — and described for developers in the
 "Keyboard" section of `CLAUDE.md`. **A new shortcut is added to this list in the same change.**

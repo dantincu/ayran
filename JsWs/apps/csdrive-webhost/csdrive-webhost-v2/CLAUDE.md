@@ -5347,3 +5347,190 @@ visible cluster box at the center, each arrow sitting on its own thin strip segm
 meet it. A real CDP mouse click on the relocated **Left** arrow (at its new position, not its old one)
 correctly toggled `colHidden` from `'none'` to `'left'`, confirming the move didn't disturb the underlying
 click handling. `npm run build` clean; no Rust change, so `cargo test --lib` doesn't apply.
+
+## JS Playground: internal tabs
+
+**Asked for directly: "let's add tabs; the list of tabs won't be visible all the time, like in a regular
+tab control, only the name of the current tab will be shown at the top; then there should be an icon button
+for opening a popup modal listing all tabs."** Not to be confused with a *window* tab (the admin-app's own
+tab groups/tabs of a secondary window, switched with `activate_tab`) — these are entirely inside one such
+window-tab's own JS Playground page, a second, independent layer of tabs one level in. Each one has its own
+code, its own output pane, and the same with the terminal and custom panels — four fully independent sets of
+state per internal tab, all four panels switching together the instant the internal tab changes.
+
+**The toolbar shows only the active tab's name** (`.js-playground-tab-name`, with a trailing `*` while
+dirty) **and one `List`-icon button** ("Tabs… (Ctrl+T)") that opens `TabsModal` — never an always-visible
+strip of tab buttons, exactly as asked. The modal lists every tab with its own row of actions (Save,
+Discard, Open-from-file, Close), and is reorderable (below).
+
+**Keep every internal tab's panels mounted at once; only CSS decides which set is visible** — the same
+"keep everything mounted, toggle visibility" philosophy `FourPanelGrid.tsx`'s own grid/row mode switch and
+the original single `customPanelRoot` singleton already established, extended here to a *per-tab* set of
+four panel instances. `customPanelNodes: Map<string, HTMLDivElement>` replaced the old module-level singleton
+(one node per internal tab now, not one for the whole page); each of the four `FourPanelGrid` slots renders
+one wrapper `<div>` per tab — `.js-playground-tab-slot-active` (`display: contents`, so it adds no box of its
+own to the layout) for the current tab, `.js-playground-tab-slot-hidden` (`display: none`) for every other
+one — holding that tab's own `CodeEditor`/`TerminalPanel`/output pane/`CustomPanelHost`. Switching tabs is
+therefore never a mount/unmount at all: Monaco's own buffer, the terminal's own cell grid, and whatever DOM a
+running script built inside its own custom panel all survive a switch untouched, with no explicit relayout
+call needed anywhere (confirmed live, below) — the same reason the grid/row layout switch never had to
+special-case any of its four panels' own internal state either.
+
+**All of `jsPlayground.*`'s API surface resolves against whichever internal tab is current *now*, read
+fresh at call time (`activeIdRef.current`)** — the same lazy-ref pattern this object already used for a
+single terminal/custom-panel before there was more than one of either to choose between, just extended one
+level: `terminal`/`panel`/`readKey`/`readLine`/`readText` each look up `terminalHandles.current.get(activeIdRef
+.current)` (or the matching map) rather than closing over a fixed id. **A disclosed trade-off, not an
+oversight**: code still running in the background from a tab that's since been switched away from (an old
+`setInterval`, a still-pending `.then()`) keeps calling back into whichever tab is current *now*, not the tab
+it was started from — the same spirit as this file's own, already-accepted "an old `setInterval` is left
+running, undisturbed, after a fresh Run" gap, just one level broader now that there's more than one tab's
+worth of panels for a background callback to land on.
+
+**"The profile js code should be the same for all tabs... and should execute only once when the window (or
+window tab) first opens" — a reminder that the existing per-window-tab auto-run **profile** (see "JS
+Playground grows a self-editing API..." above) is a completely different concept from these new internal
+tabs, and nothing about adding them was allowed to change it.** Profiles' own code still runs exactly once,
+tied to the *window-tab's* own mount effect, never to any one internal tab — confirmed by reading the mount
+effect directly (its own doc comment states this explicitly) rather than assumed from the design alone.
+
+### A tab's name, and saving it to a file
+
+**"There should be an option to save the code from a js playground tab, and then a popup modal will ask for
+its name and then it will be saved as a file in a directory previously picked by the user (the user will
+specify this directory when creating the profile, and it can be any directory from the allowed sources)."**
+The "profile" wording here is a loose, one-time figure of speech for "set this up the first time it's
+needed," not the pre-existing, unrelated `JsPlaygroundProfile` auto-run feature — resolved as a judgment
+call, documented here rather than asked about, given the sheer size of the overall request: there is exactly
+**one** remembered save directory for the whole app (`jsPlayground.saveDirectory`, `lib/appState.ts` — app-
+wide, not per-tab, since "a directory previously picked by the user" reads as a standing setting, not
+something chosen per internal tab), set lazily the first time any tab is ever saved with none configured yet
+(`getSaveDirectory()` returns `null` → `pickNewSaveDirectory()` opens the real native folder picker →
+remembered from then on). `saveDirectory.ts` wraps `lib/fileRoots.ts`'s generic, Notes-independent local-root
+primitives (`getUserRoot`/`loadSavedRoots`/`pickNewRoot`/`listRootDir`/`readRootTextFile`/`writeRootTextFile`)
+— **local roots only, deliberately not Filen**, a disclosed gap: "any directory from the allowed sources" was
+read as "any local folder the Files tab could already reach," not literally every storage this app has
+(Filen would need the cache's own chunked upload/download machinery, a much bigger addition for what's meant
+to be a quick "save my snippet" convenience).
+
+**A tab's name doubles as its saved file's own name (minus the extension)** — `sanitizeTabName` is a thin
+wrapper around `shortNameFrom` (`lib/folderPairs.ts`), the exact same sanitizer Notes' own folder-pair titles
+already use, rather than inventing a second, possibly-different set of file-name rules: it drops every
+character no platform allows (`< > : " \ | ? *`) and the trailing dots/spaces Windows silently drops on its
+own. `fileNameForTabName` appends `.js` unless the sanitized name already ends in `.js`/`.mjs`/`.cjs`. A name
+that sanitizes to nothing (all-invalid-characters) is refused in `NamePromptModal`'s own validation
+("That name has no valid characters left."), rather than silently saving as an empty or `.js`-only name.
+
+**"A tab can be closed with or without saving current changes, and there should be an option to discard
+current changes for tabs that have been saved to files."** `CloseTabModal` is the plain, presentational
+3-button confirmation — *Cancel* / *Close without saving* / *Save and close* — shown by `requestCloseTab`
+only when the tab is actually dirty (`isTabDirty`); a clean tab closes directly, no modal, matching every
+other "nothing to lose, don't ask" convention in this app. *Discard* (a `RotateCcw` row action, disabled
+unless the tab `saved && dirty`) reverts `code` back to `savedCode` in place, without closing the tab — the
+one option that makes sense only for a tab that's actually linked to a file on disk, which is why it's
+disabled for a never-saved tab (there's nothing on disk yet to discard back to).
+
+**A real, serious orchestration bug was found live, not reported by anyone — building and testing "Save and
+close" myself, before it ever reached the person.** The first version checked `isTabDirty(tab)` immediately
+after `await saveTab(id)` returned, to decide whether to close — but for a **never-saved** tab, `saveTab`
+doesn't actually save anything synchronously at all: it only opens `NamePromptModal` (asking for a name) and
+returns almost at once, long before the real, asynchronous file write happens once the person actually
+submits a name. The close-after-save check was running against stale information, every single time, for
+exactly the tabs that most need "Save and close" to begin with (an unsaved tab being closed for the first
+time). **Fixed** by making `saveTab` return a `Promise<boolean>` — `true` only when it *genuinely* finished
+synchronously (an already-linked tab, straight to its own file, no prompt needed), `false` when it merely
+opened the prompt and deferred the real work — and by giving the deferred path its own memory of what to do
+once the real save lands: `savePrompt` became `{ id: string; closeAfter: boolean } | null` instead of a bare
+tab id, and `NamePromptModal`'s own `onSubmit` checks `closeAfter` and calls `doCloseTab(id)` itself the
+moment the real, awaited file write actually completes — not a moment before. `onSaveAndClose` mirrors this:
+`const finishedSynchronously = await saveTab(id, true); if (finishedSynchronously) doCloseTab(id)`.
+
+**Closing the very last tab never leaves the page with zero tabs** — `doCloseTab`'s own fallback
+(`makeBlankTab([])`) creates a fresh blank one and makes it active the instant the list would otherwise go
+empty, the same "never leave the page with nothing to show" rule `playgroundTabs.ts`'s `sanitize()` already
+applies to a malformed saved blob.
+
+### Reordering, migration from the old single-code format, and the keyboard shortcuts
+
+**Reorderable with drag-and-drop or the up/down arrows** — `ReorderList` (the same component the window/
+tab/tab-group lists already use for exactly this), not a bespoke control: each row gets a checkbox (select
+one or more), a drag handle, and the list's own shared *Move up*/*Move down* buttons act on whatever's
+currently selected. Both mechanisms were verified to actually reorder the underlying array correctly (below).
+
+**Migration, not a fresh start**: an install from before internal tabs existed has its one, single
+`jsPlayground.code` saved under the old key alone (`LEGACY_CODE_KEY`) — `loadPlaygroundTabs()` checks the new
+`TABS_KEY` first (via `sanitize()`, which also doubles as the "what was saved is never trusted blindly" check
+every other saved shape in this app already gets), and only falls through to the legacy key, wrapping it into
+this window-tab's first and only internal tab, when the new key is absent or malformed — so nobody's
+already-written code is silently thrown away the moment this feature ships.
+
+**Four new shortcuts**, all gated behind `editingProfileRef.current || isTypingTarget(e.target)` the same
+way this app's other global shortcuts already are: **Ctrl+T** opens the tabs modal; **Ctrl+W** closes the
+active tab (asking first only if it's dirty, via the same `requestCloseTab` a row's own × button calls);
+**Ctrl+Shift+Backspace** discards the active tab's unsaved changes in place (`discardTab`, the same function
+the modal's own Discard row action calls); **Ctrl+Tab** swaps to the *previous* tab and back
+(`toggleToPreviousTab` — a 2-item history, `previousId`, updated by `activateTab` on every real switch, so a
+second press reverses the first exactly as asked: "keep a 2 items history of tabs and when hitting that
+shortcut the 2 items history is reversed").
+
+**A real, genuinely new class of bug, found live while testing the modal's own keyboard navigation — not a
+resurgence of anything already documented in this file, but the first time this app has ever had *two*
+list-driven modals open at once.** `TabsModal`'s own `useModalListKeyboard` call had no `enabled` option set
+at all — so it stayed fully active even while `NamePromptModal`/`OpenFromFileModal`/`CloseTabModal` opened on
+top of it. Both modals' own `window`-level `keydown` listeners fire in *registration order* (`TabsModal`'s
+first, since it mounted first); `TabsModal`'s own handler, seeing every arrow/Home/End/Enter press regardless
+of what's now covering it, moved **its own**, now-invisible-behind-the-nested-modal focus and called
+`e.preventDefault()` before the nested modal's identical listener ever got a chance to react at all —
+silently breaking keyboard navigation in whichever modal actually had the person's attention, while the
+*background* modal moved in ways nobody could see. `ModalListKeyboard`'s own `enabled` option already exists
+for exactly this ("another list on top," per its own doc comment) — nothing here needed a new mechanism,
+just actually wiring it: `TabsModal` gained a `nestedModalOpen?: boolean` prop, passed `enabled:
+!nestedModalOpen` into its own `useModalListKeyboard` call, and `JsPlaygroundApp.tsx`'s own render computes it
+as `savePrompt !== null || openingIntoTabId !== null || closingTabId !== null` — true the instant any of the
+three nested modals is open, false again the instant it closes.
+
+**One more test-methodology trap worth recording, found getting the keyboard tests right, not an app bug**:
+`applyListKeyboardKey`'s own Enter case deliberately does nothing while a real `<button>` (or link/summary/
+`role="button"`) currently holds genuine DOM focus — "Not heard while a button or link has the focus — Enter
+presses that," per `ListKeyboard.onActivate`'s own doc comment, so the browser's native click-on-Enter for
+whatever button is actually focused wins instead. Testing Enter-to-activate right after clicking a row
+action button (real focus left sitting on that button, not cleared) reproduced exactly this: Enter did
+nothing visible via the list, matching a focused-button swallow, not a broken `onActivate`. Confirmed by
+explicitly calling `document.activeElement.blur()` before testing Enter from then on — the same `[data-kbd-
+focused]` virtual marker had been tracking correctly the whole time; only real DOM focus, left over from an
+earlier click in the same long-running CDP session, was ever in the way.
+
+Verified live (an isolated `cargo tauri dev` instance, its own dedicated `WEBVIEW2_USER_DATA_FOLDER`/CDP
+port, real CDP throughout — real mouse clicks and dispatched keystrokes, with the machine's own screen
+locked for part of this pass, which blocks real OS keyboard/mouse *focus delivery* to Monaco's EditContext
+input surface specifically but not CDP's own `Input.dispatchKeyEvent`/`Input.dispatchMouseEvent` injection at
+the renderer level, nor a window-level `keydown` listener reached that way — confirmed directly: `Ctrl+T`'s
+own listener fired correctly throughout, while literal character-by-character typing into Monaco needed the
+app's own `jsPlayground.setCode()` API instead, a legitimate substitute since it runs through the exact same
+`handleChange` a real keystroke does): **keep-everything-mounted architecture** — switching tabs preserved
+Monaco's own buffer, the terminal's own cell grid and a custom panel's own hand-built DOM content exactly,
+confirmed by reading the *hidden* tab's own panel nodes (`offsetParent === null`, content present) alongside
+the *visible* one's. **Ctrl+T** opened the tabs modal; **Ctrl+Tab** swapped to the previous tab and back,
+both directions, matching the 2-item-history design exactly. **Ctrl+Shift+Backspace** discarded a dirtied
+tab's edits back to its saved content — the live editor, the toolbar's dirty indicator and the debounced
+persisted backend state (confirmed settling correctly by ~600ms, the same debounce window this app's other
+features already measure) all agreed. **Ctrl+W** on a clean tab closed it with no modal; on a dirty, saved
+tab it opened `CloseTabModal`; **Cancel** left it open and still dirty; **Close without saving** closed it
+and left the real on-disk file byte-for-byte untouched (confirmed by reading it before and after); **Save and
+close**, on a dirty, *never-saved* tab, correctly opened `NamePromptModal`, and submitting a name wrote a new
+real file to disk and *then* closed the tab (re-confirming the orchestration fix above against its own exact
+original failure mode). The **zero-tabs fallback** fired correctly both times the last tab was closed,
+each time landing on a fresh blank "Untitled" tab. **Reordering**: the shared *Move up*/*Move down* buttons
+(after selecting a tab's own checkbox) and a synthetic HTML5 `DragEvent` sequence (`dragstart`/`dragover`/
+`drop`, since real OS-level drag sessions aren't reachable through CDP) both correctly reordered the real
+array, confirmed round-trip back to the original order. **Migration**: seeding a window-tab's backend state
+with an invalid `jsPlayground.tabs` (an empty-tabs blob, which `sanitize()` rejects) alongside a real legacy
+`jsPlayground.code` string, then reloading the page, correctly rebuilt exactly one tab carrying the legacy
+code verbatim. **Tab-name validation**: typing `na<>me:bad|chars?*"test` into the save prompt saved correctly
+as `namebadcharstest.js`, confirmed both in the toolbar and by reading the real file's own name and content
+off disk. **The nested-modal keyboard fix**, confirmed on both sides of the bug: before it, arrow keys
+pressed while `OpenFromFileModal` was open silently moved the *background* `TabsModal`'s own focus and did
+nothing to the visible list; after it, the same keys moved `OpenFromFileModal`'s own focus correctly while
+`TabsModal`'s stayed exactly where it was — and, re-verified, canceling the nested modal correctly let
+`TabsModal`'s own navigation resume right away, not get stuck disabled. `npm run build` clean throughout; no
+Rust change, so `cargo test --lib` doesn't apply.
