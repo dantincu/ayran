@@ -539,11 +539,22 @@ export default function JsPlaygroundApp() {
   // Ctrl+Alt+1/2/3/4 focus the editor / the terminal panel / the output pane / the custom panel — of the
   // *active* tab. Registered on the capture phase — the same "must win regardless of what currently has the
   // focus" guarantee this app's own keyboard-handling history already established.
+  //
+  // **Reported live as doing nothing at all** — this effect (like every other keyboard-shortcut effect in
+  // this file) is mounted unconditionally on every render, including the very first few, well before
+  // `tabsState` has finished loading (`loadPlaygroundTabs()`/`getTabState` are both async): in that brief
+  // window `activeIdRef.current` is still `null`, so `tabId` fell back to `''`, matched nothing in any of
+  // the handle maps, and `e.preventDefault()` had *already* been called regardless — the keystroke was
+  // consumed and produced no visible effect whatsoever, reproducing "does nothing" exactly, for anyone who
+  // tries the shortcut the moment a freshly opened window appears (the one real-world moment this is likely
+  // to actually bite). Bailing out before `preventDefault` even runs, the instant there's no active tab to
+  // act on yet, means the keystroke passes through untouched instead of being silently swallowed for no
+  // visible result.
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (editingProfileRef.current) return
+      if (editingProfileRef.current || !activeIdRef.current) return
       if (!(e.ctrlKey || e.metaKey) || !e.altKey || e.shiftKey) return
-      const tabId = activeIdRef.current ?? ''
+      const tabId = activeIdRef.current
       if (e.key === '1') {
         e.preventDefault()
         editorHandles.current.get(tabId)?.focus()
@@ -668,10 +679,13 @@ export default function JsPlaygroundApp() {
   // close tab and discard current tab changes... a shortcut for toggling between the current and previous
   // tab... keyboard shortcuts for opening the tabs list modal." The same `isTypingTarget` gate the existing
   // Ctrl+Shift+Enter shortcut already uses, for the same reason (so answering a prompt's own input, or
-  // typing in the profile editor, is never interrupted by one of these).
+  // typing in the profile editor, is never interrupted by one of these). The same `!activeIdRef.current`
+  // guard the Ctrl+Alt+1-4 effect above now has, for the identical reason: none of these four make sense
+  // before `tabsState` has actually finished loading (the whole page is still showing "Loading…" then
+  // regardless), so there's nothing to gain from consuming the keystroke in that brief window.
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (editingProfileRef.current || isTypingTarget(e.target)) return
+      if (editingProfileRef.current || isTypingTarget(e.target) || !activeIdRef.current) return
       if (!(e.ctrlKey || e.metaKey)) return
       if (!e.shiftKey && !e.altKey && e.key.toLowerCase() === 't') {
         e.preventDefault()
@@ -727,21 +741,32 @@ export default function JsPlaygroundApp() {
     setProfilesModalOpen(true)
   }, [])
 
-  // Ctrl+S saves the profile being edited — the same shortcut every other text editor in this app already
-  // answers to (CLAUDE.md: "Ctrl+S now saves in every text editor"). Mounted once (every callback it calls
-  // is stable, reading the latest state through the refs above), and a no-op whenever nothing is being
-  // edited — harmless, since nothing else in this page's normal view uses Ctrl+S.
+  // Ctrl+S saves — the profile being edited, if that dedicated view is open, otherwise the *active*
+  // playground tab — the same shortcut every other text editor in this app already answers to (CLAUDE.md:
+  // "Ctrl+S now saves in every text editor"). **Reported live as doing nothing at all in the main view**:
+  // this effect used to check only `editingProfileRef.current`, with no `else` branch for the ordinary
+  // "I'm just editing a tab" case — Ctrl+S had genuinely never been wired to `saveTab` outside the profile
+  // editor. The same `isTypingTarget` gate every other shortcut in this file already uses, but — unlike
+  // those — only around the *tab-saving* branch: Monaco's own editing surface isn't a typing target
+  // (`.native-edit-context`, not a `<textarea>`/`contentEditable`), so this still fires correctly while
+  // actively typing in the code editor itself; it only exists to stop Ctrl+S from saving the tab out from
+  // under a `readLine()`/`readText()` prompt's own real `<input>`/`<textarea>`, which *is* one.
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (!editingProfileRef.current) return
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 's') return
+      if (editingProfileRef.current) {
         e.preventDefault()
         saveProfileEdits()
+        return
       }
+      if (isTypingTarget(e.target)) return
+      e.preventDefault()
+      const id = activeIdRef.current
+      if (id) saveTab(id).catch(() => {})
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [saveProfileEdits])
+  }, [saveProfileEdits, saveTab])
 
   if (tabsState === null) {
     return <div className="js-playground-status muted">Loading…</div>
@@ -792,6 +817,7 @@ export default function JsPlaygroundApp() {
           {activeTab.name}
           {activeDirty && <span className="muted"> *</span>}
         </span>
+        <IconButton icon={Save} label={`Save "${activeTab.name}" (Ctrl+S)`} onClick={() => saveTab(activeTab.id).catch(() => {})} disabled={!activeDirty} />
         <IconButton icon={List} label="Tabs… (Ctrl+T)" onClick={() => setTabsModalOpen(true)} />
         <IconButton icon={Layers} label="Manage profiles…" onClick={() => setProfilesModalOpen(true)} />
         <IconButton icon={HelpCircle} label="What is this?" onClick={() => setHelpOpen(true)} />

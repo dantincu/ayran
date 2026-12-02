@@ -5534,3 +5534,121 @@ nothing to the visible list; after it, the same keys moved `OpenFromFileModal`'s
 `TabsModal`'s stayed exactly where it was — and, re-verified, canceling the nested modal correctly let
 `TabsModal`'s own navigation resume right away, not get stuck disabled. `npm run build` clean throughout; no
 Rust change, so `cargo test --lib` doesn't apply.
+
+## Five more JS Playground bugs: a hidden setting, two silently-eaten shortcuts, a modal's own stale focus, and a genuine WebView2 fr-track quirk
+
+Five separate reports from one todo file, about the internal-tabs feature above.
+
+**1. "Where can I specify (for a profile) the location of the folder where the user saves/loads scripts
+to/from?"** There genuinely was no answer — `saveDirectory.ts`'s own `listCandidateSaveDirectories`/
+`chooseSaveDirectory` existed but nothing in the UI ever called them; `OpenFromFileModal.tsx` had a bare
+"Change folder…" link, but it only opened the native picker for a brand-new folder (no way to see or reuse
+a root already known to the app), and it lived inside a per-tab flow reached from *inside* the tabs list —
+nowhere near "Manage profiles…," the page this feature's own original request actually tied the folder to.
+**`SaveDirectoryModal.tsx`** (new) is the missing picker, surfaced directly from `ProfilesModal.tsx`: the
+user folder and every already-picked root, plus "Pick a new folder…" — the same two-tier choice
+`LocationPicker.tsx`'s own pickers already offer elsewhere. Still just the one, shared directory for the
+whole feature (not per profile, per tab or per window) — choosing one here changes it for everything,
+immediately.
+
+**2 & 3. The Ctrl+Alt+1-4 panel-focus shortcuts and the save-current-tab shortcut "do nothing," and there's
+no Save icon for the current tab.** The Ctrl+Alt+1-4 code was read and tested exhaustively live — from
+every starting focus (nothing, the editor via a real click, the terminal, the output pane, the custom
+panel) — and worked correctly in every single case tried through real CDP-dispatched keydown/keyup events,
+with `document.hasFocus()` confirmed `true` and a real typed character landing in the editor afterward. The
+one thing every one of these shortcut effects shares, though: they're all mounted unconditionally on *every*
+render, including the handful before `tabsState` finishes loading (`loadPlaygroundTabs()`/`getTabState` are
+both async) — in that window `activeIdRef.current` is still `null`, so `editorHandles.current.get('')` (and
+its siblings) matched nothing, while `e.preventDefault()` had *already* fired regardless: the keystroke was
+consumed and produced no visible effect whatsoever, reproducing "does nothing" exactly for anyone who tries
+a shortcut the instant a freshly opened window appears — plausibly the one real-world moment this would
+actually bite, since testing keyboard shortcuts right after opening a window is exactly what a person
+checking whether a feature works would do. Fixed by bailing out *before* `preventDefault` runs, the instant
+there's no active tab yet, in both the Ctrl+Alt+1-4 effect and the Ctrl+T/W/Shift+Backspace/Tab effect — the
+keystroke now passes through untouched instead of being silently swallowed for no visible result.
+
+**The Save shortcut's own report was literal and correct, not a loading-race**: `JsPlaygroundApp.tsx` had a
+Ctrl+S listener, but it only ever checked `editingProfileRef.current` — with no `else` branch for "I'm just
+editing a tab," Ctrl+S had genuinely never been wired to `saveTab` outside the dedicated profile editor.
+Fixed by generalizing that one effect: profile editor open → save the profile (unchanged); otherwise → save
+the *active* tab. Gated by `isTypingTarget` only on the tab-saving branch (so answering a `readLine()`/
+`readText()` prompt's own real input never accidentally saves the tab out from under it) — Monaco's own
+editing surface isn't a typing target (`.native-edit-context`, not a `<textarea>`/`contentEditable`), so this
+still fires correctly while actively typing in the code editor. A new `Save` `IconButton`, next to the tab
+name in the toolbar (`Save "${activeTab.name}" (Ctrl+S)`, `disabled={!activeDirty}`), gives the same action a
+visible, clickable home — asked for "even after you fix this shortcut bug," since a shortcut alone isn't
+discoverable.
+
+**4. "Pressing enter does switch to the focused tab, but only if the focused panel before the modal loaded
+was the script panel."** Traced to a real, 100%-reproducible cause, found live by instrumenting a diagnostic
+capture-phase `keydown` listener and reading `e.target`/`document.activeElement` directly rather than
+guessing: `TabsModal`'s own list navigation is *virtual* (`[data-kbd-focused]`, never real DOM focus — the
+same shape every other list in this app already uses), so whatever genuinely had the browser's own focus
+*before* this modal opened is simply left exactly where it was (`Modal.tsx` only ever asks the OS for
+*window*-level focus on mount, never touches which element inside the page has it). The most discoverable
+way to open this modal is clicking its own toolbar icon button — and clicking a `<button>`, by ordinary
+browser behavior, focuses that button — so the real variable wasn't "which panel was focused earlier," it
+was "was the modal opened by a click at all": `applyListKeyboardKey`'s own Enter handler deliberately does
+nothing while a real `<button>`/`<a>`/`<summary>`/`[role="button"]` has the focus (the browser's native
+Enter-clicks-the-focused-button behavior wins instead, the same rule every other list in this app already
+honors), and the still-focused "Tabs…" button is exactly such an element. Confirmed live, both ways:
+opening the modal via a real click left `document.activeElement` on that icon button for as long as it
+stayed open, and Enter never once activated the focused row (even re-selecting the *already*-active tab,
+whose `onActivate` unconditionally calls `onClose()` too, stayed stuck); opening it via the **Ctrl+T**
+shortcut instead — which moves no focus of its own — always worked, regardless of which panel had been
+focused before, exactly matching "the shortcut… does work" from the report. Fixed with one `useEffect` in
+`TabsModal.tsx` that blurs whatever has real focus the moment it mounts — unconditional, since nothing
+behind a modal needs to keep typing-focus while it's open — removing the one kind of element that could ever
+be in the way, so Enter reaches the list the same way regardless of how the modal was opened. Re-verified
+live against the exact originally-broken scenario (click the toolbar button, then arrow+Enter): the modal
+now correctly closes and switches tabs every time.
+
+**5. "If I collapse the bottom panels, the top panels are not resized to take the full height; the terminal
+panel seems to have a fixed height regardless of the current height of the window… it should start having
+half the height of the space available… and preserve the ratio."** Two independent, real bugs, both found
+and fixed, in that order:
+
+- **`.js-playground-term` and `.js-playground-output-pane` had no `flex`/`display:flex` of their own.** As
+  the lone child of `.js-playground-grid-cell` (a flex column), each fell back to its own *content's*
+  intrinsic height instead of tracking the cell's actual allocated space — the terminal's own fixed
+  `20px`-per-row grid (16 rows → 320px) explains "a fixed height regardless of the window," and the output
+  pane's missing `display: flex` meant its own child's pre-existing `flex: 1` rule had no flex container to
+  apply against at all, a latent, unreported sibling of the same bug. Fixed with `flex: 1; min-height: 0;
+  min-width: 0; overflow: auto` on `.js-playground-term`, and `flex: 1; min-height: 0; min-width: 0; display:
+  flex; flex-direction: column` on `.js-playground-output-pane`.
+- **A genuine, surprising WebView2/Chromium rendering quirk, found live, not by inspection**: even after the
+  fix above, collapsing one side of an axis (`rowHidden: 'bottom'`, say) still left the *other* side stuck at
+  its old pre-collapse size instead of growing to fill the freed space. Direct measurement of the real
+  `getComputedStyle(...).gridTemplateRows`/`gridTemplateColumns` values, one experiment at a time, found the
+  actual mechanism: a *lone* flexible (`fr`) track — no other `fr` sibling in the same track list, every
+  other track a fixed pixel value — is mis-sized whenever its own value is under 1. `0px 20px 0.5fr`
+  measured the `0.5fr` track at exactly **half** the free space, as if `fr` had silently become a plain
+  fraction of the *container* the instant it had no `fr` sibling to share against; `0px 20px 1fr` and
+  `0px 20px 50fr` both correctly claimed the *entire* remaining space (the only thing a lone flexible track
+  should ever do, whatever its own number says). Two or more flexible tracks together were confirmed correct
+  regardless of their individual magnitudes (`0.5fr 1fr` genuinely split 1:2; `0.3fr 1fr 1fr` split correctly
+  too) — the bug is specific to "exactly one real `fr` track, everything else fixed pixels," which is exactly
+  the shape collapsing one side of an axis produces. `FourPanelGrid.tsx`'s own `frTracks(weights)` is the one
+  place this is worked around, for grid mode's two axes and row mode's four panels alike: a weight of `0` is
+  always a literal `0px` (never `fr`, so it can't even participate in the quirk), and when that leaves only
+  *one* nonzero weight among the rest, that one is rendered as a plain `1fr` instead of its own raw fraction
+  — semantically identical (the sole flexible track always gets everything that's left, whatever its number
+  said) and it sidesteps the bug outright rather than chasing its exact trigger condition at every call site.
+
+Verified live (an isolated `cargo tauri dev` instance, its own dedicated `WEBVIEW2_USER_DATA_FOLDER`/CDP
+port, real CDP throughout): grid mode's own collapse/restore cycle (`pressDownArrow`/`pressUpArrow`, in both
+directions, cross-checked against the documented three-state toggle rule) now correctly measures
+`697px 20px 0px` (full height to the visible side, zero to the collapsed one) instead of the old, wrong
+`348.5px 20px 0px`/`348.5px 20px 348.5px`; a direct size check of the terminal/output/custom-panel cells in
+the default, uncollapsed state showed all three correctly at an equal 50/50 split (502×348.5 each); row
+mode's own collapse to a *single* visible panel (three dividers each collapsing their own neighbor, leaving
+only one of four panels visible) correctly measured that one panel's track at the full remaining width
+(`964px`, not a fraction of it), confirming the same `frTracks` fix covers the N-panel case, not just the
+2-track grid-mode axes it was first found in. Items 1 and 3's own UI were verified end to end through the
+real DOM: a fresh, never-saved tab's Save button started disabled, became enabled the instant the tab was
+dirtied, Ctrl+S opened the real "Save this tab as…" name prompt, submitting a name closed it and correctly
+relabeled the tab and re-disabled the Save button, and a *second* edit+Ctrl+S on the now-linked tab saved
+silently (no prompt) and disabled the button again; `ProfilesModal.tsx`'s new "Scripts save to and open
+from: user. Change…" line opened `SaveDirectoryModal.tsx` correctly, listing the user folder marked
+"— current." `npx tsc -b` and `npm run build` both clean throughout; no Rust change, so `cargo test --lib`
+doesn't apply.

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { FolderOpen, Plus, Save, RotateCcw, X } from 'lucide-react'
 import Modal from '../../components/Modal'
 import IconButton from '../../components/IconButton'
@@ -49,6 +49,29 @@ export default function TabsModal({
 }) {
   const [focusedId, setFocusedId] = useState<string | null>(activeId)
   const focusedIndex = tabs.findIndex((t) => t.id === focusedId)
+
+  // "Enter does switch to the focused tab, but only if the focused panel before the modal loaded was the
+  // script panel" — reported live, and traced to a real, concrete, 100%-reproducible cause: this modal's
+  // own list-keyboard navigation (below) is *virtual* ([data-kbd-focused], never real DOM focus — the same
+  // shape every other list in this app already uses), so whatever genuinely had the browser's own focus
+  // before this modal opened is simply left exactly where it was (`Modal.tsx` only ever asks the OS for
+  // *window*-level focus, never touches which element inside the page has it). The common, most-discoverable
+  // way to open this modal is clicking its own toolbar icon button — and clicking a button, by ordinary
+  // browser behavior, focuses *that button* — so the real culprit wasn't "which panel was focused earlier,"
+  // it was "was the modal opened by a click at all": `applyListKeyboardKey`'s own Enter handler
+  // deliberately does nothing while a real `<button>` has the focus (so the browser's native
+  // Enter-clicks-the-focused-button behavior wins instead, the same rule every other list in this app
+  // already honors) — and the still-focused "Tabs…" button is exactly such a button. Confirmed live: opening
+  // this modal via a real click left `document.activeElement` on that icon button for as long as the modal
+  // stayed open, and Enter never once activated the focused row; opening it via the Ctrl+T *shortcut*
+  // instead (which moves no focus of its own) always worked, regardless of which panel had been focused
+  // before. Blurring whatever has real focus the instant this modal mounts — unconditionally, since nothing
+  // on the page behind a modal needs to keep typing-focus while it's open anyway — removes the one button
+  // that could ever be in the way, so Enter reaches the list the same way regardless of how the modal got
+  // opened.
+  useEffect(() => {
+    ;(document.activeElement as HTMLElement | null)?.blur?.()
+  }, [])
 
   useModalListKeyboard({
     count: tabs.length,

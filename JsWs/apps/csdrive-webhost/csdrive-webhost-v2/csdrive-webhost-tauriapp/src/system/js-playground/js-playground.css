@@ -70,7 +70,17 @@
   flex-direction: column;
 }
 
+/* Found live, not reported directly but the same root cause as the terminal panel's own fixed-height bug
+   just below: with no `flex: 1`/`display: flex` of its own, this was a plain block-level child of the
+   grid cell, sized by its own content's intrinsic height rather than tracking the cell's actual allocated
+   space — `.js-playground-output`'s sibling `flex: 1` rule had nothing to apply against, since its parent
+   was never a flex container in the first place. */
 .js-playground-output-pane {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
   background: var(--panel-bg);
 }
 
@@ -251,7 +261,19 @@
    independently colorable character cells, a caret and a selection, none of it animated or interpreted by
    this app itself beyond what the running code explicitly sets. `1ch` column widths, used for every
    positioning decision here, are what let the grid line up without any JS-side font measurement at all. */
+/* "The terminal panel seems to have a fixed height regardless of the current height of the window" —
+   reported live, and confirmed by reading the cascade: this had no `flex`/`height` of its own, so as the
+   lone child of `.js-playground-grid-cell` (a flex column) it fell back to its own *content's* intrinsic
+   height — `.js-playground-term-grid`'s fixed `20px`-per-row sizing (`DEFAULT_ROWS = 16` → 320px) — rather
+   than growing or shrinking with whatever height the 4-panel layout's own resize/collapse actually gives
+   its cell. `flex: 1; min-height: 0` makes it track the cell exactly like every other panel already does;
+   `overflow: auto` means a cell too small for the character grid scrolls instead of being silently clipped
+   (`.js-playground-grid-cell` above already clips at its own boundary; this one can scroll inside it). */
 .js-playground-term {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
   padding: 8px;
   outline: none;
   cursor: text;

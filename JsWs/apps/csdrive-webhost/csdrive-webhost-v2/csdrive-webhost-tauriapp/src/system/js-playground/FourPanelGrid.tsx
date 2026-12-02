@@ -319,10 +319,42 @@ const FourPanelGrid = forwardRef<FourPanelGridHandle, FourPanelGridProps>(functi
   const bottomFr = rowHidden === 'bottom' ? 0 : 1 - rowSplit
   const rowFrs = ROW_ORDER.map((_, i) => (rowPanelVisible(i as 0 | 1 | 2 | 3, rowModeHidden) ? weights[i] : 0))
 
+  // "If I collapse the bottom panels, the top panels are not resized to take the full height" — reported
+  // live, and the real cause turned out to be stranger than an automatic-minimum-size issue: this WebView2
+  // build mis-sizes a *lone* flexible track whose own value is under 1. `0px 20px 0.5fr` (one side
+  // literally `0px`, the strip, then the one remaining side at its real `rowSplit`/`colSplit` fraction)
+  // measured the `0.5fr` track at exactly **half** the free space, as if `0.5fr` had silently become "0.5 of
+  // the whole container" the instant it had no other `fr` sibling to share against — confirmed live:
+  // `50fr` and `1fr` both correctly claimed the *entire* free space as the sole flexible track (the only
+  // thing a lone `fr` track should ever do, whatever its own number says), while `0.5fr` alone claimed only
+  // half of it. Two or more flexible tracks together were confirmed correct regardless of their individual
+  // magnitudes (`0.5fr 1fr` genuinely split 1:2) — so the bug is specific to the "exactly one real `fr`
+  // track, everything else a fixed pixel value" shape, which is exactly what collapsing one side of an axis
+  // produces. `frTracks` is the one place this is worked around, for every caller at once: a weight of `0`
+  // is always a literal `0px` (never `fr`, so it can't even participate in the quirk), and when that leaves
+  // only *one* nonzero weight among the rest, that one is rendered as a plain `1fr` instead of its own raw
+  // fraction — semantically identical (the sole flexible track always gets everything that's left, whatever
+  // its number said), and it sidesteps the bug outright rather than chasing its exact trigger condition at
+  // every call site that could ever hit it.
+  function frTracks(weights: number[]): string[] {
+    const nonzeroCount = weights.filter((w) => w > 0).length
+    return weights.map((w) => (w <= 0 ? '0px' : nonzeroCount === 1 ? '1fr' : `${w}fr`))
+  }
+
+  const [leftTrack, rightTrack] = frTracks([leftFr, rightFr])
+  const [topTrack, bottomTrack] = frTracks([topFr, bottomFr])
+  const rowTracks = frTracks(rowFrs)
+
   const containerStyle: CSSProperties =
     mode === 'grid'
-      ? { gridTemplateColumns: `${leftFr}fr ${STRIP}px ${rightFr}fr`, gridTemplateRows: `${topFr}fr ${STRIP}px ${bottomFr}fr` }
-      : { gridTemplateColumns: `${rowFrs[0]}fr ${STRIP}px ${rowFrs[1]}fr ${STRIP}px ${rowFrs[2]}fr ${STRIP}px ${rowFrs[3]}fr`, gridTemplateRows: '1fr' }
+      ? {
+          gridTemplateColumns: `${leftTrack} ${STRIP}px ${rightTrack}`,
+          gridTemplateRows: `${topTrack} ${STRIP}px ${bottomTrack}`,
+        }
+      : {
+          gridTemplateColumns: `${rowTracks[0]} ${STRIP}px ${rowTracks[1]} ${STRIP}px ${rowTracks[2]} ${STRIP}px ${rowTracks[3]}`,
+          gridTemplateRows: '1fr',
+        }
 
   const panels: Record<'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight', ReactNode> = { topLeft, topRight, bottomLeft, bottomRight }
   const gridCellStyle: Record<'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight', CSSProperties> = {
