@@ -48,9 +48,12 @@ keyring = "4.2.0"
 # Win32_Media_MediaFoundation/Win32_System_Com are `video_transcode.rs`'s own: decoding a video with whatever
 # codec Windows has (any format the Source Reader's codec search finds, including a third-party codec pack's
 # own registered decoder) and re-encoding it to H.264/AAC in MP4, which every browser can play.
+# Win32_UI_Input_KeyboardAndMouse is `window_accelerators_windows.rs`'s own: `GetKeyState`, to read Ctrl/Alt's
+# own current up/down state directly, independent of whatever a keyboard layout's own IME composition logic
+# might otherwise do to a key combination before it reaches the DOM.
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.38"
-windows = { version = "0.61", features = ["Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_Foundation"] }
+windows = { version = "0.61", features = ["Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"

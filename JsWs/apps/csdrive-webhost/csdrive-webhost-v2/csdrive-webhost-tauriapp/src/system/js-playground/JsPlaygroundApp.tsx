@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { ArrowLeft, Columns3, Eraser, HelpCircle, LayoutGrid, Layers, List, Play, RotateCcw, Save } from 'lucide-react'
 import CodeEditor from '../../components/CodeEditor'
 import type { CodeEditorHandle } from '../../components/CodeEditor'
@@ -537,41 +538,71 @@ export default function JsPlaygroundApp() {
   }, [run])
 
   // Ctrl+Alt+1/2/3/4 focus the editor / the terminal panel / the output pane / the custom panel — of the
-  // *active* tab. Registered on the capture phase — the same "must win regardless of what currently has the
-  // focus" guarantee this app's own keyboard-handling history already established.
+  // *active* tab.
   //
-  // **Reported live as doing nothing at all** — this effect (like every other keyboard-shortcut effect in
-  // this file) is mounted unconditionally on every render, including the very first few, well before
-  // `tabsState` has finished loading (`loadPlaygroundTabs()`/`getTabState` are both async): in that brief
-  // window `activeIdRef.current` is still `null`, so `tabId` fell back to `''`, matched nothing in any of
-  // the handle maps, and `e.preventDefault()` had *already* been called regardless — the keystroke was
-  // consumed and produced no visible effect whatsoever, reproducing "does nothing" exactly, for anyone who
-  // tries the shortcut the moment a freshly opened window appears (the one real-world moment this is likely
-  // to actually bite). Bailing out before `preventDefault` even runs, the instant there's no active tab to
-  // act on yet, means the keystroke passes through untouched instead of being silently swallowed for no
-  // visible result.
+  // **Reported live, repeatedly, as doing nothing at all — "no matter which DOM node of the js playground
+  // app currently has the focus."** Two separate things were wrong, found in two separate passes:
+  //
+  // 1. This effect (like every other keyboard-shortcut effect in this file) is mounted unconditionally on
+  //    every render, including the very first few, well before `tabsState` has finished loading
+  //    (`loadPlaygroundTabs()`/`getTabState` are both async): in that brief window `activeIdRef.current` was
+  //    still `null`, matching nothing in any of the handle maps, with `e.preventDefault()` already called
+  //    regardless — the keystroke was consumed and produced no visible effect, reproducing "does nothing"
+  //    for anyone who tries the shortcut the moment a freshly opened window appears. Fixed by bailing out
+  //    before `preventDefault` even runs, the instant there's no active tab to act on yet, so the keystroke
+  //    passes through untouched instead of being silently swallowed. Didn't fully explain the report on its
+  //    own, though — extensive live testing (real CDP-dispatched keydowns, from every panel's own focus)
+  //    never once reproduced a failure *after* a window had finished loading, which pointed at something a
+  //    synthetic keydown can't exercise at all.
+  // 2. A **real keyboard** doesn't deliver a `keydown` to this plain DOM listener the same way CDP's own
+  //    direct-into-the-renderer dispatch does — on Windows it's first delivered to WebView2's own input
+  //    pipeline, including whatever the active **keyboard layout's own IME composition logic** does with
+  //    it, and only *then*, translated, to this listener. Ctrl+Alt is the software equivalent of AltGr on a
+  //    layout with no separate physical AltGr key, and a composed-character combination can be consumed or
+  //    reinterpreted at that translation step with no `keydown` ever following — invisible both to this
+  //    listener and to CDP's own dispatch, which bypasses that whole pipeline and so could never have
+  //    reproduced it. `window_accelerators_windows.rs`'s own `AcceleratorKeyPressedEventHandler` fires
+  //    *before* any of that, reading the **raw, untranslated** virtual-key code directly — immune to it —
+  //    and relays Ctrl+Alt+1/2/3/4 to this window as the plain `csdrive-focus-panel` event below, which
+  //    calls the exact same `focusPanel` this listener already did. **On Windows this listener is expected
+  //    to go quiet for a genuine Ctrl+Alt+Digit** (the native hook marks it `Handled`, so the translated
+  //    `keydown` this listener waits for is never delivered in the first place) — the native event is what
+  //    actually does the work there now. Kept here regardless, unconditionally: it's the *only* path on
+  //    Android and every other platform (`window_accelerators.rs`'s own doc comment — no such native hook
+  //    exists there), and — a pure bonus, not the reason it was kept — it's also what a synthetic CDP
+  //    keydown, which never goes through the native pipeline at all, still reaches in a test.
+  const focusPanel = useCallback((digit: '1' | '2' | '3' | '4') => {
+    if (editingProfileRef.current || !activeIdRef.current) return
+    const tabId = activeIdRef.current
+    if (digit === '1') editorHandles.current.get(tabId)?.focus()
+    else if (digit === '2') terminalHandles.current.get(tabId)?.focus()
+    else if (digit === '3') outputElByTab.current.get(tabId)?.focus()
+    else getOrCreateCustomPanelNode(tabId).focus()
+  }, [])
+
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (editingProfileRef.current || !activeIdRef.current) return
       if (!(e.ctrlKey || e.metaKey) || !e.altKey || e.shiftKey) return
-      const tabId = activeIdRef.current
-      if (e.key === '1') {
-        e.preventDefault()
-        editorHandles.current.get(tabId)?.focus()
-      } else if (e.key === '2') {
-        e.preventDefault()
-        terminalHandles.current.get(tabId)?.focus()
-      } else if (e.key === '3') {
-        e.preventDefault()
-        outputElByTab.current.get(tabId)?.focus()
-      } else if (e.key === '4') {
-        e.preventDefault()
-        getOrCreateCustomPanelNode(tabId).focus()
-      }
+      if (e.key !== '1' && e.key !== '2' && e.key !== '3' && e.key !== '4') return
+      e.preventDefault()
+      focusPanel(e.key)
     }
+    // Registered on the capture phase — the same "must win regardless of what currently has the focus"
+    // guarantee this app's own keyboard-handling history already established.
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [])
+  }, [focusPanel])
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined
+    getCurrentWebviewWindow()
+      .listen<'1' | '2' | '3' | '4'>('csdrive-focus-panel', (event) => focusPanel(event.payload))
+      .then((fn) => {
+        unlisten = fn
+      })
+      .catch(() => {})
+    return () => unlisten?.()
+  }, [focusPanel])
 
   // ── The playground's own tabs: switch, add, close, save, discard, open from a file ───────────────────
 

@@ -5579,6 +5579,36 @@ name in the toolbar (`Save "${activeTab.name}" (Ctrl+S)`, `disabled={!activeDirt
 visible, clickable home — asked for "even after you fix this shortcut bug," since a shortcut alone isn't
 discoverable.
 
+**Reported again — "if I press Ctrl+Alt+1 (no matter which DOM node of the js playground app currently has
+the focus) the script panel should instantly be focused" — and the loading-race fix above turned out not to
+be the cause.** CDP's `Input.dispatchKeyEvent` injects straight into the renderer, so every CDP test passed;
+a real keystroke goes through Win32 and WebView2's own input pipeline first. Reproduced with **real OS
+keystrokes** (`keybd_event` to the foreground window, the same path a physical keyboard takes): an unhooked
+real Ctrl+Alt+5 reached the page as only `Control`, then `key: "Dead"` with `altKey` false. This machine's
+keyboard layout treats Ctrl+Alt as AltGr (a dead key for a digit), and this file's own bare-Alt fix marks
+`VK_MENU` handled, so the page never sees Alt either. A DOM listener matching `e.key === '1'` with
+`e.altKey` could never fire for a real keystroke here.
+
+**Fixed in `window_accelerators_windows.rs`**, on the same `AcceleratorKeyPressed` hook the bare-Alt fix
+uses: it sees the raw virtual-key code before any layout translation. For `VK_1`–`VK_4` with Ctrl and Alt
+both down (read with `GetKeyState`, `Win32_UI_Input_KeyboardAndMouse` added to `Cargo.toml`), it marks the
+key handled and emits `csdrive-focus-panel` (`"1"`–`"4"`) to that window only (`emit_to`). `JsPlaygroundApp.tsx`
+listens with `getCurrentWebviewWindow().listen` and calls one shared `focusPanel(digit)`, which the old DOM
+`keydown` listener also calls. The DOM listener stays: Android has no such hook (`window_accelerators.rs` is a
+no-op there), and it is the only path CDP can test. The event goes to every window but only the JS
+Playground listens for it. A system-wide hotkey another program registered (`RegisterHotKey`) would still
+take the key first; nothing here can fix that.
+
+**A deployment mistake was caught by this pass.** The exe running in production had been taken to contain the
+first version of this fix, but `grep -ac csdrive-focus-panel` found no such string in it: the source had a
+compile error (`app_handle()` needs `tauri::Manager` in scope) and no build after it had succeeded, so the
+older exe was still the one deployed. Check the string is in a new exe before calling a Rust change deployed.
+
+Verified live (isolated debug instance, real OS keystrokes via `keybd_event`, focus read over CDP): from the
+terminal, real Ctrl+Alt+1 → editor, +2 → terminal, +3 → output, +4 → custom panel; the page's DOM saw only
+the Control keydown each time, so the native path did it. The release exe was rebuilt, checked for the
+string, and deployed.
+
 **4. "Pressing enter does switch to the focused tab, but only if the focused panel before the modal loaded
 was the script panel."** Traced to a real, 100%-reproducible cause, found live by instrumenting a diagnostic
 capture-phase `keydown` listener and reading `e.target`/`document.activeElement` directly rather than
