@@ -4,7 +4,7 @@ import Modal from '../../components/Modal'
 import IconButton from '../../components/IconButton'
 import { confirm } from '../../lib/dialogs'
 import type { JsPlaygroundProfile, JsPlaygroundProfiles } from '../../lib/jsPlaygroundProfiles'
-import { getSaveDirectory, type FileRoot } from './saveDirectory'
+import { getSaveDirectory, type SaveLocation } from './saveDirectory'
 import SaveDirectoryModal from './SaveDirectoryModal'
 
 /** **Manage profiles…** — the JS Playground's own list of named, saved pieces of JavaScript, one of which
@@ -32,7 +32,7 @@ export default function ProfilesModal({
   // "Where can I specify (for a profile) the location of the folder where the user saves/loads scripts
   // to/from?" — reported live, since nothing here mentioned it at all before this (see
   // `SaveDirectoryModal.tsx`'s own doc comment for where it was hiding instead).
-  const [saveDir, setSaveDir] = useState<FileRoot | null | undefined>(undefined)
+  const [saveDir, setSaveDir] = useState<SaveLocation | null | undefined>(undefined)
   const [pickingSaveDir, setPickingSaveDir] = useState(false)
   const active = profiles.profiles.find((p) => p.id === profiles.activeId) ?? null
 
@@ -75,7 +75,7 @@ export default function ProfilesModal({
       {active ? <p className="status-banner">"{active.name}" runs automatically when a new playground opens.</p> : null}
       <p className="muted">
         Scripts save to and open from:{' '}
-        <strong>{saveDir === undefined ? 'Loading…' : saveDir ? saveDir.label : 'not set yet — chosen the first time a tab is saved'}</strong>.{' '}
+        <strong>{saveDir === undefined ? 'Loading…' : saveDir ? (saveDir.path ? `${saveDir.label}/${saveDir.path}` : saveDir.label) : 'not set yet — chosen the first time a tab is saved'}</strong>.{' '}
         <button type="button" className="link-button" onClick={() => setPickingSaveDir(true)}>
           Change…
         </button>

@@ -19,8 +19,8 @@ import TerminalPanel from './TerminalPanel'
 import type { TerminalHandle, TerminalKeyEvent } from './TerminalPanel'
 import FourPanelGrid from './FourPanelGrid'
 import type { ColHidden, DividerHidden, FourPanelGridHandle, FourPanelLayoutState, RowHidden } from './FourPanelGrid'
-import { isTabDirty, loadPlaygroundTabs, makeBlankTab, sanitizeTabName, savePlaygroundTabs, type PlaygroundTabsState } from './playgroundTabs'
-import { fileNameForTabName, getSaveDirectory, pickNewSaveDirectory, readSavedFile, savedFileExists, writeSavedFile, type FileRoot } from './saveDirectory'
+import { isTabDirty, loadPlaygroundTabs, makeBlankTab, sanitizeTabName, savePlaygroundTabs, type PlaygroundTabsState, type SavedLocation } from './playgroundTabs'
+import { fileNameForTabName, getSaveDirectory, pickNewSaveDirectory, readSavedFile, savedFileExists, writeSavedFile, type SaveLocation } from './saveDirectory'
 import TabsModal from './TabsModal'
 import NamePromptModal from './NamePromptModal'
 import OpenFromFileModal from './OpenFromFileModal'
@@ -636,8 +636,22 @@ export default function JsPlaygroundApp() {
     else doCloseTab(id)
   }, [doCloseTab])
 
-  function updateTabAfterSave(id: string, name: string, root: string, fileName: string, code: string) {
-    updateTabs((prev) => ({ ...prev, tabs: prev.tabs.map((t) => (t.id === id ? { ...t, name, saved: { root, name: fileName }, savedCode: code } : t)) }))
+  function updateTabAfterSave(id: string, name: string, saved: SavedLocation, code: string) {
+    updateTabs((prev) => ({ ...prev, tabs: prev.tabs.map((t) => (t.id === id ? { ...t, name, saved, savedCode: code } : t)) }))
+  }
+
+  /** `tab.saved` already names exactly where its file lives (`root`/`path`/`name`) — this is just that
+   * shape widened into the `SaveLocation` the file-operation functions in `saveDirectory.ts` actually take
+   * (a `FileRoot` plus the folder within it), `label` left blank since nothing downstream of a real file
+   * operation ever reads it back. */
+  function savedAsLocation(saved: SavedLocation): SaveLocation {
+    return { id: saved.root, label: '', path: saved.path }
+  }
+
+  /** A save location's own readable form — "user" at the root's own top level, "user/scripts" when it's a
+   * subfolder — for the one place this is shown to the person (the "already exists, replace it?" prompt). */
+  function locationLabel(location: SaveLocation): string {
+    return location.path ? `${location.label}/${location.path}` : location.label
   }
 
   // Opens the save flow for a tab: an already-linked tab's own re-save needs no name, no folder, no
@@ -650,8 +664,8 @@ export default function JsPlaygroundApp() {
     const tab = tabsStateRef.current?.tabs.find((t) => t.id === id)
     if (!tab) return false
     if (tab.saved) {
-      await writeSavedFile({ id: tab.saved.root, label: '' }, tab.saved.name, tab.code)
-      updateTabAfterSave(id, tab.name, tab.saved.root, tab.saved.name, tab.code)
+      await writeSavedFile(savedAsLocation(tab.saved), tab.saved.name, tab.code)
+      updateTabAfterSave(id, tab.name, tab.saved, tab.code)
       return true
     }
     const dir = await getSaveDirectory()
@@ -670,7 +684,7 @@ export default function JsPlaygroundApp() {
   const discardTab = useCallback(async (id: string) => {
     const tab = tabsStateRef.current?.tabs.find((t) => t.id === id)
     if (!tab?.saved) return
-    const content = await readSavedFile({ id: tab.saved.root, label: '' }, tab.saved.name)
+    const content = await readSavedFile(savedAsLocation(tab.saved), tab.saved.name)
     updateTabs((prev) => ({ ...prev, tabs: prev.tabs.map((t) => (t.id === id ? { ...t, code: content, savedCode: content } : t)) }))
   }, [])
 
@@ -813,7 +827,10 @@ export default function JsPlaygroundApp() {
           label={layoutMode === 'grid' ? 'Switch to a single row of panels' : 'Switch to the 2×2 grid of panels'}
           onClick={() => gridRef.current?.setMode(layoutMode === 'grid' ? 'row' : 'grid')}
         />
-        <span className="js-playground-tab-name" title={activeTab.saved ? `Saved as ${activeTab.saved.name} in ${activeTab.saved.root}` : 'Not saved yet'}>
+        <span
+          className="js-playground-tab-name"
+          title={activeTab.saved ? `Saved as ${activeTab.saved.path ? `${activeTab.saved.path}/${activeTab.saved.name}` : activeTab.saved.name} in ${activeTab.saved.root}` : 'Not saved yet'}
+        >
           {activeTab.name}
           {activeDirty && <span className="muted"> *</span>}
         </span>
@@ -944,12 +961,12 @@ export default function JsPlaygroundApp() {
             if (!tab || !dir) throw new Error('No save folder is set.')
             const sanitized = sanitizeTabName(name)
             const fileName = fileNameForTabName(sanitized)
-            const alreadyThisTabsOwnFile = tab.saved && tab.saved.root === dir.id && tab.saved.name === fileName
+            const alreadyThisTabsOwnFile = tab.saved && tab.saved.root === dir.id && tab.saved.path === dir.path && tab.saved.name === fileName
             if (!alreadyThisTabsOwnFile && (await savedFileExists(dir, fileName))) {
-              if (!(await confirm(`"${fileName}" already exists in ${dir.label}. Replace it?`))) return
+              if (!(await confirm(`"${fileName}" already exists in ${locationLabel(dir)}. Replace it?`))) return
             }
             await writeSavedFile(dir, fileName, tab.code)
-            updateTabAfterSave(id, sanitized, dir.id, fileName, tab.code)
+            updateTabAfterSave(id, sanitized, { root: dir.id, path: dir.path, name: fileName }, tab.code)
             setSavePrompt(null)
             if (closeAfter) doCloseTab(id)
           }}
@@ -958,11 +975,15 @@ export default function JsPlaygroundApp() {
       )}
       {openingIntoTabId && (
         <OpenFromFileModal
-          onOpen={(root: FileRoot, name, content) => {
+          onOpen={(root: SaveLocation, name, content) => {
             const id = openingIntoTabId
             updateTabs((prev) => ({
               ...prev,
-              tabs: prev.tabs.map((t) => (t.id === id ? { ...t, name: sanitizeTabName(name.replace(/\.(js|mjs|cjs)$/i, '')) || name, code: content, saved: { root: root.id, name }, savedCode: content } : t)),
+              tabs: prev.tabs.map((t) =>
+                t.id === id
+                  ? { ...t, name: sanitizeTabName(name.replace(/\.(js|mjs|cjs)$/i, '')) || name, code: content, saved: { root: root.id, path: root.path, name }, savedCode: content }
+                  : t,
+              ),
             }))
           }}
           onClose={() => setOpeningIntoTabId(null)}

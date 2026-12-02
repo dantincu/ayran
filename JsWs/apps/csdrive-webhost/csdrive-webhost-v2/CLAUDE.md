@@ -5652,3 +5652,71 @@ silently (no prompt) and disabled the button again; `ProfilesModal.tsx`'s new "S
 from: user. Change…" line opened `SaveDirectoryModal.tsx` correctly, listing the user folder marked
 "— current." `npx tsc -b` and `npm run build` both clean throughout; no Rust change, so `cargo test --lib`
 doesn't apply.
+
+## The save location is a real subfolder now, not just a root
+
+**"Regarding the save scripts to and download from... that should be set per profile, not globally"** —
+asked about directly, and the answer was "no, leave it as it is": profiles and tabs are genuinely separate
+concepts here (a profile is a named, auto-run script with no link to any tab at all), and there's no
+natural place to hang a per-profile save location on once that's made explicit — so this one stayed a
+single, shared setting, unchanged.
+
+**"Regarding the location for the scripts: it should be any directory relative to one of the existing
+roots, right now I can only pick a root or add a new root"** — correct, and fixed. `SaveDirectoryModal.tsx`
+was, until this, a flat list of known roots plus "Pick a new folder…" (a fresh native-picker root) — no way
+to land anywhere *inside* a root but its own top level. It's now a real folder browser: root pills switch
+*which* root is being browsed (never navigate it), breadcrumbs and a plain folder listing navigate *within*
+the chosen root, and "New folder…" makes one on the spot — the same browse-then-confirm shape
+`system/notes/LocationPicker.tsx`'s own `mode="folder"` already uses elsewhere in this app for the
+identical "pick a folder, not a file" task, built fresh here rather than reused directly (that component is
+wired to Notes' own `FileSource`/notebook concepts and a Filen-account tier this feature doesn't support —
+see `saveDirectory.ts`'s own disclosed gap — so reusing it would have meant pulling in a lot of unrelated
+machinery for no benefit).
+
+**The storage shape changed from "a root" to "a root plus a path within it."** `saveDirectory.ts`'s
+`SaveLocation extends FileRoot { path: string }` is the new, one real type threaded through every function
+that used to take a bare `FileRoot` (`chooseSaveDirectory`, `listSavedFiles`, `readSavedFile`,
+`writeSavedFile`, `savedFileExists`) — each now composes `location.path` with a file's own bare name via
+`joinRelative` before the real file operation, so nothing downstream of this module ever has to know the
+difference between "at the root" and "in a subfolder." `playgroundTabs.ts`'s own `SavedLocation` (what a
+*tab* remembers about where its own file lives) gained the identical `path` field.
+
+**A pre-existing tab's own saved location, from before this shipped, has no `path` at all** — handled as a
+migration, not silently discarded: `isSavedLocation` still accepts the old `{root, name}` shape (no `path`
+key whatsoever), and `normalizeSavedLocation` backfills it to `''` the moment such a tab is loaded — the
+same "what was saved is never trusted blindly, but never thrown away either" rule every other saved shape
+in this app already follows. Verified live: a hand-written old-format tab (no `path` field at all) loaded
+correctly after a reload, its name and clean/dirty state both intact.
+
+**The exact same picker is now reachable from both places that can change this setting** —
+`ProfilesModal.tsx`'s own "Change…" and `OpenFromFileModal.tsx`'s own "Change folder…" (which used to open
+only the bare native picker, bypassing the whole "browse an existing root" option entirely) — both now open
+the identical `SaveDirectoryModal.tsx`, so there's exactly one way this setting actually works, not two
+with different capabilities. Opening it with a save location already set starts browsing *at* that exact
+root and path, so moving to a sibling or child folder needs no re-navigating from scratch.
+
+**A second, real instance of the already-documented nested-modal focus bug was headed off proactively, not
+found live a second time.** `OpenFromFileModal.tsx` can now open `SaveDirectoryModal.tsx` on top of itself
+(for "Change folder…"), and both use `useModalListKeyboard` for their own list navigation — the exact shape
+that already broke `TabsModal`'s own Enter-to-activate once (see the section above this one): the *outer*
+modal's list-keyboard effect, left unguarded, would keep reacting to arrow/Enter presses meant for whatever
+opened on top of it. `OpenFromFileModal`'s own `useModalListKeyboard` call now takes `enabled:
+!changingFolder`, the identical guard `TabsModal` already has for its own three nested modals.
+`SaveDirectoryModal.tsx` itself also got the matching blur-on-mount fix (clicking its own "Change…"/"Change
+folder…" trigger leaves that button focused, which would otherwise swallow Enter the instant a folder row
+is kbd-focused and activated) — the same fix, applied once more to the one new place it was needed, rather
+than generalizing it into `useModalListKeyboard` itself for every future modal sight-unseen.
+
+Verified live (an isolated `cargo tauri dev` instance, its own dedicated `WEBVIEW2_USER_DATA_FOLDER`/CDP
+port, real CDP throughout, real mouse clicks and keystrokes): created two real nested folders
+(`scripts-test/deeper`) in the user folder; opened the picker from "Manage profiles…," navigated into both
+levels (breadcrumb correctly read `user/scripts-test/deeper` at each step, the deeper one correctly showing
+"This folder is empty"), and pressed "Use this folder" — the Profiles page's own line immediately updated to
+"Scripts save to and open from: user/scripts-test/deeper"; a real Ctrl+S save afterward wrote a genuine file
+to exactly `user/scripts-test/deeper/deep-save-test.js` on disk, confirmed byte-for-byte via a direct
+`fs_read_file` call; "Open from a saved file…," opened for a different tab, correctly showed "In
+user/scripts-test/deeper" and listed exactly that one file, and opening it correctly renamed and loaded the
+content into the target tab (confirmed via the tabs list's own row text, not the toolbar's — a reminder that
+"open a saved file into this tab" from the tabs list acts on *that* row's tab specifically, not necessarily
+whichever tab happens to be active, unchanged from before this session). `npx tsc -b` (forced, not merely
+incremental) and `npm run build` both clean throughout; no Rust change, so `cargo test --lib` doesn't apply.

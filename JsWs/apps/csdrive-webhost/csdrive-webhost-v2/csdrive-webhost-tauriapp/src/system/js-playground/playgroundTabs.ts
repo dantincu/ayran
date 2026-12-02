@@ -14,10 +14,13 @@ const LEGACY_CODE_KEY = 'jsPlayground.code'
 const DEFAULT_CODE = "// Type JavaScript here, then press Run (or Ctrl+Shift+Enter).\nconsole.log('Hello, world!')\n"
 
 /** Where a tab's own code was last saved to — `root` is `'user'` or a picked folder's own id (see
- * `lib/fileRoots.ts`), `name` the file's own name (bare, no directory — every saved file lives directly in
- * the one remembered save folder, "ignore subdirectories," so there's no path to keep beyond the name). */
+ * `lib/fileRoots.ts`), `path` the folder *within* that root the save location currently points at (`''` for
+ * the root's own top level — see `saveDirectory.ts`'s own `SaveLocation`), `name` the file's own bare name
+ * inside that folder (no directory of its own: "ignore subdirectories" still means a listing never recurses
+ * *below* wherever the save location itself points, it just no longer has to be the root's own top level). */
 export interface SavedLocation {
   root: string
+  path: string
   name: string
 }
 
@@ -67,14 +70,26 @@ function freshState(): PlaygroundTabsState {
   return { tabs: [first], activeId: first.id, previousId: null }
 }
 
-function isSavedLocation(v: unknown): v is SavedLocation {
-  return typeof v === 'object' && v !== null && typeof (v as SavedLocation).root === 'string' && typeof (v as SavedLocation).name === 'string'
+/** Accepts the pre-existing shape too (`root`/`name`, no `path` at all) — a tab saved before a save
+ * *location* could be anything but a root's own top level — rather than silently discarding an otherwise
+ * perfectly good tab the moment this shipped. `normalizeSavedLocation` is what actually backfills the
+ * missing `path` to `''` for one of these; this is only the type guard. */
+function isSavedLocation(v: unknown): v is Omit<SavedLocation, 'path'> & { path?: string } {
+  const s = v as Partial<SavedLocation> | null
+  return typeof v === 'object' && v !== null && typeof s?.root === 'string' && typeof s?.name === 'string' && (s.path === undefined || typeof s.path === 'string')
 }
 
-function isTab(v: unknown): v is PlaygroundTab {
-  if (typeof v !== 'object' || v === null) return false
+function normalizeSavedLocation(v: Omit<SavedLocation, 'path'> & { path?: string }): SavedLocation {
+  return { root: v.root, path: v.path ?? '', name: v.name }
+}
+
+function normalizeTab(v: unknown): PlaygroundTab | null {
+  if (typeof v !== 'object' || v === null) return null
   const t = v as Partial<PlaygroundTab>
-  return typeof t.id === 'string' && typeof t.name === 'string' && typeof t.code === 'string' && (t.saved === null || isSavedLocation(t.saved)) && (t.savedCode === null || typeof t.savedCode === 'string')
+  if (typeof t.id !== 'string' || typeof t.name !== 'string' || typeof t.code !== 'string') return null
+  if (t.saved !== null && t.saved !== undefined && !isSavedLocation(t.saved)) return null
+  if (t.savedCode !== null && t.savedCode !== undefined && typeof t.savedCode !== 'string') return null
+  return { id: t.id, name: t.name, code: t.code, saved: t.saved ? normalizeSavedLocation(t.saved) : null, savedCode: t.savedCode ?? null }
 }
 
 /** What was saved is never trusted blindly — the same rule every other saved shape in this app already
@@ -84,7 +99,7 @@ function sanitize(raw: unknown): PlaygroundTabsState | null {
   if (typeof raw !== 'object' || raw === null) return null
   const r = raw as Partial<PlaygroundTabsState>
   if (!Array.isArray(r.tabs)) return null
-  const tabs = r.tabs.filter(isTab)
+  const tabs = r.tabs.map(normalizeTab).filter((t): t is PlaygroundTab => t !== null)
   if (tabs.length === 0) return null
   const activeId = typeof r.activeId === 'string' && tabs.some((t) => t.id === r.activeId) ? r.activeId : tabs[0].id
   const previousId = typeof r.previousId === 'string' && tabs.some((t) => t.id === r.previousId) ? r.previousId : null
