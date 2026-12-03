@@ -516,3 +516,13 @@
 .js-playground-custom-panel-empty {
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
+
+/* The tabs popup: a row under the mouse gets a light accent tint, lighter than a checked row's
+   (`.reorder-item.selected`), so the two never look alike. */
+.js-playground-tabs-modal .reorder-item:hover {
+  background: color-mix(in srgb, var(--accent) 6%, var(--row-hover));
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.js-playground-tabs-modal .reorder-item.selected:hover {
+  background: color-mix(in srgb, var(--accent) 18%, var(--panel-bg));
+}

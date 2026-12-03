@@ -192,7 +192,7 @@ export default function TabsModal({
   })
 
   return (
-    <Modal title="JS Playground — tabs" onClose={onClose} wide>
+    <Modal title="JS Playground — tabs" onClose={onClose} wide panelClass="js-playground-tabs-modal">
       <div className="js-playground-tabs-box">
         {mode === 'search' ? (
           <input
