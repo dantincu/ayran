@@ -128,6 +128,42 @@ declare global {
     row: AyranRowLayout
   }
 
+  /** One playground tab, as `tabs.list()` describes it. */
+  interface AyranPlaygroundTabInfo {
+    id: string
+    name: string
+    /** The tab currently shown. */
+    active: boolean
+    /** Linked to a file in the scripts folder. */
+    saved: boolean
+    /** Has changes not saved yet. */
+    dirty: boolean
+  }
+
+  /** The playground's own tabs — what the tabs list does. */
+  interface AyranPlaygroundTabs {
+    /** Every tab, in the tabs list's order. Reflects `add` calls made just before. */
+    list(): AyranPlaygroundTabInfo[]
+    getActiveId(): string | null
+    /**
+     * Adds a tab and returns its id. `name` is cleaned to a valid file name (`Untitled`, `Untitled 2`… when
+     * left out or empty). With no `code`, it starts with the default template, if one is set. It becomes the
+     * active tab unless `activate` is `false`.
+     */
+    add(options?: { name?: string; code?: string; activate?: boolean }): string
+    /** Shows that tab. Throws for an unknown id. */
+    activate(id: string): void
+    /** Closes that tab — asking first if it has unsaved changes, unless `force`. Its file is never deleted. */
+    close(id: string, options?: { force?: boolean }): void
+    /** Closes several tabs — asking once if any has unsaved changes, unless `force`. Their files are kept. */
+    closeMany(ids: string[], options?: { force?: boolean }): Promise<void>
+    /**
+     * Opens every file directly inside the scripts folder as a tab linked to it, except the ones already open;
+     * resolves with how many were opened. The shown tab doesn't change.
+     */
+    openAllSaved(): Promise<number>
+  }
+
   /** The JS Playground's own helpers, available to the editor's code and to every profile. */
   interface AyranJsPlayground {
     /**
@@ -162,6 +198,7 @@ declare global {
     terminal: AyranTerminal
     panel: AyranCustomPanel
     layout: AyranLayout
+    tabs: AyranPlaygroundTabs
   }
 
   /** The shared `window.ayran` namespace. Members are present only on the pages that define them. */

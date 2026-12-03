@@ -50,6 +50,7 @@ declare global {
         n: MyNotesApi;
         tmp: any;
         s: MyFileSources;
+        cons?: AyranPlaygroundConsole;
     }
     
     interface Window {

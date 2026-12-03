@@ -17,7 +17,8 @@ const $a: MyLibNamespace = {
     notes,
     n,
     tmp: {},
-    s: await fetchSources()
+    s: await fetchSources(),
+    cons: ayran?.jsPlayground?.console
 };
 
 const $prevA = (window as any).$a;

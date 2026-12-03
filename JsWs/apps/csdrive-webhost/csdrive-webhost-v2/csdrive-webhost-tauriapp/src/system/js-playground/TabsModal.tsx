@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { FileCode2, FolderOpen, Hash, Pencil, Plus, Save, RotateCcw, Search, X } from 'lucide-react'
+import { CheckSquare, FileCode2, FolderInput, FolderOpen, Hash, Square, Trash2, Pencil, Plus, Save, RotateCcw, Search, X } from 'lucide-react'
 import { getAppState, setAppState } from '../../lib/appState'
 import Modal from '../../components/Modal'
 import IconButton from '../../components/IconButton'
@@ -31,6 +31,8 @@ export default function TabsModal({
   onOpenFromFile,
   onLoadTemplate,
   onCloseTab,
+  onCloseTabs,
+  onOpenAllSaved,
   onClose,
   nestedModalOpen,
 }: {
@@ -47,6 +49,10 @@ export default function TabsModal({
   /** Replaces the tab's code with a template's; the tab keeps saving to its own file. */
   onLoadTemplate: (id: string) => void
   onCloseTab: (id: string) => void
+  /** Closes several tabs at once (asking once if any has unsaved changes); their files are kept. */
+  onCloseTabs: (ids: string[]) => void
+  /** Opens every file of the scripts folder not already open as a tab; resolves with what to tell the person. */
+  onOpenAllSaved: () => Promise<string>
   onClose: () => void
   /** True while "Open a saved file…", "Save this tab as…" or the close-tab confirmation is open *on top of*
    * this modal — found live: with none of this, this modal's own `useModalListKeyboard` (registered first,
@@ -59,6 +65,10 @@ export default function TabsModal({
   nestedModalOpen?: boolean
 }) {
   const [focusedId, setFocusedId] = useState<string | null>(activeId)
+  // The checked tabs — kept here, not inside `ReorderList`, so "Delete the selected tabs" can act on them.
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [status, setStatus] = useState<string | null>(null)
+  const [opening, setOpening] = useState(false)
   // Search, asked for directly: "add a search capability for this tabs list (and shortcuts for entering the
   // search textbox and for refocusing the tabs list, and a shortcut for the add new tab button)." A plain,
   // case-insensitive match on the tab's name; the list (keyboard and all) then works on the matches only.
@@ -99,6 +109,28 @@ export default function TabsModal({
     setNumberInvalid(false)
     setAppState(MODE_KEY, next).catch(() => {})
     if (focus) requestAnimationFrame(() => boxRef.current?.focus())
+  }
+
+  /** The number box also takes a range, `3-7` (either order): Enter then selects those tabs instead of
+   * switching to one. `null` when the text isn't a range of real tab numbers. */
+  function tabsInRange(text: string): PlaygroundTab[] | null {
+    const m = /^\s*(\d+)\s*-\s*(\d+)\s*$/.exec(text)
+    if (!m) return null
+    const [a, b] = [Number(m[1]), Number(m[2])].sort((x, y) => x - y)
+    if (a < 1 || b > tabs.length) return null
+    return tabs.slice(a - 1, b)
+  }
+
+  async function openAllSaved() {
+    setOpening(true)
+    setStatus(null)
+    try {
+      setStatus(await onOpenAllSaved())
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : String(e))
+    } finally {
+      setOpening(false)
+    }
   }
 
   /** The number box: `n` (1-based) names the tab at that position, or nothing. */
@@ -232,10 +264,10 @@ export default function TabsModal({
             inputMode="numeric"
             value={number}
             className={numberInvalid ? 'invalid' : ''}
-            placeholder={`Tab number, 1–${tabs.length} — Enter switches to it (Ctrl+G)`}
+            placeholder={`Tab number, 1–${tabs.length} — Enter switches to it; a range like 2-5 selects (Ctrl+G)`}
             aria-label="Number of the tab to switch to"
             onChange={(e) => {
-              const text = e.target.value.replace(/[^\d]/g, '')
+              const text = e.target.value.replace(/[^\d-]/g, '')
               setNumber(text)
               setNumberInvalid(false)
               // The list's focus follows the typed number, so it's plain which tab Enter will open.
@@ -245,6 +277,14 @@ export default function TabsModal({
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault()
+                if (number.includes('-')) {
+                  const range = tabsInRange(number)
+                  if (range) {
+                    setSelected(new Set(range.map((t) => t.id)))
+                    setStatus(`Selected tabs ${number.trim()} (${range.length}).`)
+                  } else setNumberInvalid(true)
+                  return
+                }
                 const tab = tabAtNumber(number)
                 if (tab) activate(tab)
                 else setNumberInvalid(true)
@@ -261,12 +301,35 @@ export default function TabsModal({
           onClick={() => switchMode(mode === 'search' ? 'index' : 'search', true)}
         />
       </div>
-      {numberInvalid && <div className="error-banner">There's no tab number {number || '(empty)'} — the tabs are numbered 1 to {tabs.length}.</div>}
+      {numberInvalid && (
+        <div className="error-banner">
+          {number.includes('-') ? `"${number}" isn't a range of tab numbers` : `There's no tab number ${number || '(empty)'}`} — the tabs are numbered 1 to{' '}
+          {tabs.length}.
+        </div>
+      )}
+      {status && <p className="status-banner">{status}</p>}
+      <div className="toolbar-actions js-playground-tabs-selection">
+        <IconButton icon={CheckSquare} label="Select all the tabs shown" onClick={() => setSelected(new Set(shown.map((t) => t.id)))} disabled={shown.length === 0} />
+        <IconButton icon={Square} label="Clear the selection" onClick={() => setSelected(new Set())} disabled={selected.size === 0} />
+        <IconButton
+          icon={Trash2}
+          label={`Delete the ${selected.size} selected tab${selected.size === 1 ? '' : 's'} from the list — their saved files are kept`}
+          onClick={() => {
+            const ids = [...selected]
+            setSelected(new Set())
+            onCloseTabs(ids)
+          }}
+          disabled={selected.size === 0}
+        />
+        <span className="muted">Shift+click a checkbox to select a range.</span>
+      </div>
       {shown.length === 0 && <p className="muted">No tab's name matches "{query.trim()}".</p>}
       <ReorderList
         items={shown}
         getId={(t) => t.id}
         onChange={reorderShown}
+        selected={selected}
+        onSelectedChange={setSelected}
         renderItem={(tab) => {
           const dirty = isTabDirty(tab)
           const index = shown.findIndex((t) => t.id === tab.id)
@@ -296,6 +359,9 @@ export default function TabsModal({
       <div className="dialog-actions">
         <button type="button" onClick={onClose}>
           Close
+        </button>
+        <button type="button" onClick={openAllSaved} disabled={opening}>
+          <FolderInput size={14} aria-hidden="true" /> Open every saved script
         </button>
         <button type="button" className="primary" onClick={onAdd}>
           <Plus size={14} aria-hidden="true" /> Add a tab (Ctrl+N)

@@ -21,7 +21,7 @@ import type { TerminalHandle, TerminalKeyEvent } from './TerminalPanel'
 import FourPanelGrid from './FourPanelGrid'
 import type { ColHidden, DividerHidden, FourPanelGridHandle, FourPanelLayoutState, RowHidden } from './FourPanelGrid'
 import { isTabDirty, loadPlaygroundTabs, makeBlankTab, sanitizeTabName, savePlaygroundTabs, type PlaygroundTabsState, type SavedLocation } from './playgroundTabs'
-import { fileNameForTabName, getSaveDirectory, readDefaultTemplate, pickNewSaveDirectory, readSavedFile, renameSavedFile, savedFileExists, writeSavedFile, type SaveLocation } from './saveDirectory'
+import { fileNameForTabName, getSaveDirectory, listSavedFiles, readDefaultTemplate, pickNewSaveDirectory, readSavedFile, renameSavedFile, savedFileExists, writeSavedFile, type SaveLocation } from './saveDirectory'
 import TabsModal from './TabsModal'
 import NamePromptModal from './NamePromptModal'
 import OpenFromFileModal from './OpenFromFileModal'
@@ -475,6 +475,15 @@ export default function JsPlaygroundApp() {
       terminal,
       panel,
       layout,
+      tabs: {
+        list: () => tabsApiRef.current.list(),
+        getActiveId: () => tabsApiRef.current.getActiveId(),
+        add: (options?: { name?: string; code?: string; activate?: boolean }) => tabsApiRef.current.add(options),
+        activate: (id: string) => tabsApiRef.current.activate(id),
+        close: (id: string, options?: { force?: boolean }) => tabsApiRef.current.close(id, options),
+        closeMany: (ids: string[], options?: { force?: boolean }) => tabsApiRef.current.closeMany(ids, options),
+        openAllSaved: () => tabsApiRef.current.openAllSaved(),
+      },
     }
 
     getAyranGlobalName()
@@ -746,6 +755,93 @@ export default function JsPlaygroundApp() {
     if (isTabDirty(tab)) setClosingTabId(id)
     else doCloseTab(id)
   }, [doCloseTab])
+
+  /** Closes several tabs at once — the tabs list's "Delete the selected tabs". One question, only when some of
+   * them have unsaved changes; their saved files are kept, as when closing one tab. */
+  async function closeTabs(ids: string[], force = false) {
+    const tabs = tabsStateRef.current?.tabs ?? []
+    const closing = tabs.filter((t) => ids.includes(t.id))
+    const dirty = closing.filter(isTabDirty)
+    if (!force && dirty.length > 0) {
+      const names = dirty.map((t) => `"${t.name}"`).join(', ')
+      if (!(await confirm(`${dirty.length === 1 ? 'This tab has' : `${dirty.length} of these tabs have`} unsaved changes, which will be lost: ${names}. Close them anyway?`))) return
+    }
+    for (const t of closing) doCloseTab(t.id)
+  }
+
+  /** Opens every file directly inside the scripts folder as a tab of its own, linked to that file — except the
+   * ones some tab already has open. Kept in the list's order after the existing tabs, in file-name order;
+   * the shown tab doesn't change. Resolves with a sentence for the person. */
+  async function openAllSavedScripts(): Promise<{ opened: number; message: string }> {
+    const dir = await getSaveDirectory()
+    if (!dir) return { opened: 0, message: 'No scripts folder is set yet — save a tab once to choose it.' }
+    const names = await listSavedFiles(dir)
+    const open = new Set((tabsStateRef.current?.tabs ?? []).filter((t) => t.saved).map((t) => `${t.saved!.root}|${t.saved!.path}|${t.saved!.name}`))
+    const missing = names.filter((n) => !open.has(`${dir.id}|${dir.path}|${n}`))
+    const read = await Promise.all(missing.map(async (name) => ({ name, code: await readSavedFile(dir, name) })))
+    const fresh = read.map(({ name, code }) => ({
+      id: crypto.randomUUID(),
+      name: sanitizeTabName(name.replace(/\.(js|mjs|cjs)$/i, '')) || name,
+      code,
+      saved: { root: dir.id, path: dir.path, name },
+      savedCode: code,
+    }))
+    if (fresh.length > 0) {
+      const current = tabsStateRef.current
+      if (current) tabsStateRef.current = { ...current, tabs: [...current.tabs, ...fresh] }
+      updateTabs((prev) => ({ ...prev, tabs: [...prev.tabs, ...fresh.filter((f) => !prev.tabs.some((t) => t.id === f.id))] }))
+    }
+    const where = dir.path ? `${dir.label}/${dir.path}` : dir.label
+    const skipped = names.length - fresh.length
+    const message =
+      names.length === 0
+        ? `There are no files in ${where}.`
+        : `Opened ${fresh.length} script${fresh.length === 1 ? '' : 's'} from ${where}${skipped ? ` (${skipped} already open)` : ''}.`
+    return { opened: fresh.length, message }
+  }
+
+  // `jsPlayground.tabs` — what the tabs list does, for code to call ("all actions performed by this app
+  // should be available as api on the jsPlayground object"). Reached through `tabsApiRef`, kept current on
+  // every render, because the namespace object is built once, before these functions are defined.
+  // `add` updates `tabsStateRef` at once (not only on the next render) so a loop of `add` calls, and a
+  // `list()` right after them, see every tab already added.
+  const tabsApi = {
+    list: () =>
+      (tabsStateRef.current?.tabs ?? []).map((t) => ({ id: t.id, name: t.name, active: t.id === tabsStateRef.current?.activeId, saved: !!t.saved, dirty: isTabDirty(t) })),
+    getActiveId: () => tabsStateRef.current?.activeId ?? null,
+    add: (options: { name?: string; code?: string; activate?: boolean } = {}) => {
+      const current = tabsStateRef.current
+      if (!current) throw new Error('The playground is still loading.')
+      const blank = makeBlankTab(current.tabs.map((t) => t.name))
+      const name = (typeof options.name === 'string' && sanitizeTabName(options.name)) || blank.name
+      const code = typeof options.code === 'string' ? options.code : ''
+      const tab = { ...blank, name, code }
+      const activate = options.activate !== false
+      const apply = (prev: PlaygroundTabsState): PlaygroundTabsState => ({
+        tabs: [...prev.tabs, tab],
+        activeId: activate ? tab.id : prev.activeId,
+        previousId: activate ? prev.activeId : prev.previousId,
+      })
+      tabsStateRef.current = apply(current)
+      if (activate) activeIdRef.current = tab.id
+      updateTabs((prev) => (prev.tabs.some((t) => t.id === tab.id) ? prev : apply(prev)))
+      if (typeof options.code !== 'string') fillWithDefaultTemplate(tab.id)
+      return tab.id
+    },
+    activate: (id: string) => {
+      if (!tabsStateRef.current?.tabs.some((t) => t.id === id)) throw new Error(`There's no tab with the id "${id}".`)
+      activateTab(id)
+    },
+    openAllSaved: () => openAllSavedScripts().then((r) => r.opened),
+    closeMany: (ids: string[], options: { force?: boolean } = {}) => closeTabs(ids, !!options.force),
+    close: (id: string, options: { force?: boolean } = {}) => {
+      if (!tabsStateRef.current?.tabs.some((t) => t.id === id)) throw new Error(`There's no tab with the id "${id}".`)
+      if (options.force) doCloseTab(id)
+      else requestCloseTab(id)
+    },
+  }
+  const tabsApiRef = useRef(tabsApi)
+  tabsApiRef.current = tabsApi
 
   function updateTabAfterSave(id: string, name: string, saved: SavedLocation, code: string) {
     updateTabs((prev) => ({ ...prev, tabs: prev.tabs.map((t) => (t.id === id ? { ...t, name, saved, savedCode: code } : t)) }))
@@ -1101,6 +1197,8 @@ export default function JsPlaygroundApp() {
           onOpenFromFile={(id) => setOpeningIntoTabId(id)}
           onLoadTemplate={(id) => setTemplateIntoTabId(id)}
           onCloseTab={requestCloseTab}
+          onCloseTabs={(ids) => closeTabs(ids).catch(() => {})}
+          onOpenAllSaved={() => openAllSavedScripts().then((r) => r.message)}
           onClose={() => setTabsModalOpen(false)}
           nestedModalOpen={savePrompt !== null || openingIntoTabId !== null || templateIntoTabId !== null || closingTabId !== null || renamingTabId !== null}
         />
@@ -1275,6 +1373,13 @@ export default function JsPlaygroundApp() {
               like <code>console.log</code>, but takes <strong>one array</strong>. An element that isn't an object is printed as it is; an object is a
               config: its <code>value</code> is what gets printed and <code>expandTo</code> is how many levels of it start expanded — e.g.{' '}
               <code>{"jsPlayground.console.log(['state:', { value: state, expandTo: 2 }])"}</code>.
+            </li>
+            <li>
+              <code>{ayranName}.jsPlayground.tabs</code> — the playground's own tabs: <code>list()</code>, <code>getActiveId()</code>,{' '}
+              <code>{'add({ name, code, activate })'}</code> (returns the new tab's id; with no <code>code</code> it starts with the default template),{' '}
+              <code>activate(id)</code>, <code>{'close(id, { force })'}</code> and <code>{'closeMany(ids, { force })'}</code> (ask first about unsaved
+              changes unless <code>force</code>; files are kept), and <code>openAllSaved()</code> (opens every file of the scripts folder not already open;
+              resolves with how many).
             </li>
             <li>
               <code>{ayranName}.jsPlayground.readKey()</code> / <code>readLine()</code> / <code>readText()</code> — each shows an interactive line in the

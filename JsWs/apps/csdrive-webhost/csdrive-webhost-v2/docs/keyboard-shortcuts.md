@@ -186,7 +186,7 @@ text box in the app.
 
 The tabs popup itself takes the regular list keys (Up/Down/Home/End/Page Up/Down, Enter to switch to the
 focused tab) once nothing else is open on top of it (a save-as prompt, a rename prompt, "Open from a saved
-fileâ€¦", or the close-tab confirmation each take over the list keys for themselves while they're open). Its own
+fileâ€¦", or the close-tab confirmation each take over the list keys for themselves while they're open). **Shift+click** on a checkbox selects every tab from the last checkbox clicked (any reorderable list does this). Its own
 shortcuts:
 
 | Keys | What it does |
@@ -195,7 +195,7 @@ shortcuts:
 | **Ctrl+G** | Switches to **number mode** â€” every tab shows its number (1 for the first) and a number box takes the focus â€” or focuses that box if already in it. The popup opens in whichever mode was used last. |
 | **Ctrl+I** | Toggles between search mode and number mode (the same as the button beside the box). |
 | **Ctrl+L** | Leaves the search or number box and goes back to the **list** â€” so does **Down** pressed in the box. |
-| **Enter** | In the search box: switches to the focused match (the first one, as you type). In the number box: switches to the tab with that number; a number no tab has turns the box red and says so. |
+| **Enter** | In the search box: switches to the focused match (the first one, as you type). In the number box: switches to the tab with that number; a number no tab has turns the box red and says so. A range such as `2-5` selects those tabs instead (for **Delete the selected tabs**). |
 | **Ctrl+N** | Adds a new tab (the same as **Add a tab**). |
 
 `window.<name>.jsPlayground.readKey()` / `readLine()` / `readText()` each show one interactive line in the output pane:

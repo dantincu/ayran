@@ -54,6 +54,9 @@ export default function ReorderList<T>({ items, getId, renderItem, onChange, sel
 
   useEffect(() => stopHold, [])
 
+  // The row whose checkbox was last clicked without Shift — where a Shift+click range starts.
+  const rangeAnchor = useRef<string | null>(null)
+
   function toggle(id: string) {
     setSelected((prev) => {
       const next = new Set(prev)
@@ -61,6 +64,21 @@ export default function ReorderList<T>({ items, getId, renderItem, onChange, sel
       else next.add(id)
       return next
     })
+  }
+
+  /** A checkbox click: Shift selects every row from the last one clicked to this one (adding to what's
+   * already selected), the way a file list does; a plain click toggles the one row and becomes the anchor. */
+  function clickCheckbox(id: string, shift: boolean) {
+    const ids = items.map(getId)
+    const from = rangeAnchor.current === null ? -1 : ids.indexOf(rangeAnchor.current)
+    const to = ids.indexOf(id)
+    if (shift && from >= 0 && to >= 0) {
+      const [a, b] = from <= to ? [from, to] : [to, from]
+      setSelected((prev) => new Set([...prev, ...ids.slice(a, b + 1)]))
+      return
+    }
+    rangeAnchor.current = id
+    toggle(id)
   }
 
   function moveOnce(direction: 'up' | 'down') {
@@ -242,7 +260,13 @@ export default function ReorderList<T>({ items, getId, renderItem, onChange, sel
               onDragEnd={endDrag}
             >
               <label className="reorder-item-select">
-                <input type="checkbox" checked={selected.has(id)} onChange={() => toggle(id)} />
+                <input
+                  type="checkbox"
+                  checked={selected.has(id)}
+                  title="Shift+click selects every row from the last one clicked"
+                  onChange={() => {}}
+                  onClick={(e) => clickCheckbox(id, e.shiftKey)}
+                />
               </label>
               <GripVertical size={14} strokeWidth={2} className="reorder-grip" aria-hidden="true" />
               <div className="reorder-item-content">{renderItem(item)}</div>
