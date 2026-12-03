@@ -1050,6 +1050,19 @@ select {
   flex-shrink: 0;
 }
 
+/* Drag and drop (`ReorderList.tsx`): the rows being dragged are dimmed in place, and an empty, dashed space
+   as tall as them shows — live, as the pointer moves — where they would land if dropped now. */
+.reorder-item.dragging {
+  opacity: 0.4;
+}
+
+.reorder-drop-gap {
+  flex-shrink: 0;
+  border: 2px dashed var(--accent);
+  border-radius: 6px;
+  background: var(--row-hover);
+}
+
 .reorder-item-content {
   min-width: 0;
   flex: 1;
@@ -2512,6 +2525,25 @@ select {
   width: 100%;
   max-width: none;
   height: 100%;
+  max-height: none;
+}
+
+/* A reorderable list in a maximized popup takes the height the popup gained, instead of keeping its own
+   320px cap (reported live for the JS Playground's tabs list). The body fills the panel, the list fills
+   what the body's other content leaves, and the items scroll inside it. */
+.modal-panel.maximized .modal-body {
+  flex: 1;
+  min-height: 0;
+}
+
+.modal-panel.maximized .reorder-list {
+  flex: 1;
+  min-height: 0;
+}
+
+.modal-panel.maximized .reorder-items {
+  flex: 1;
+  min-height: 0;
   max-height: none;
 }
 

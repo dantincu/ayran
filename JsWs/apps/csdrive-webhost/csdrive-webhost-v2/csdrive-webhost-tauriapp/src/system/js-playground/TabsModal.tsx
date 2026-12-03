@@ -1,10 +1,15 @@
-import { useEffect, useState } from 'react'
-import { FolderOpen, Plus, Save, RotateCcw, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { FolderOpen, Hash, Pencil, Plus, Save, RotateCcw, Search, X } from 'lucide-react'
+import { getAppState, setAppState } from '../../lib/appState'
 import Modal from '../../components/Modal'
 import IconButton from '../../components/IconButton'
 import ReorderList from '../../components/ReorderList'
 import { kbdItem, useModalListKeyboard } from '../../lib/keyboard'
 import { isTabDirty, type PlaygroundTab } from './playgroundTabs'
+
+/** Which box the popup shows above the list: the name search, or the "go to tab number" box. */
+type TabsModalMode = 'search' | 'index'
+const MODE_KEY = 'jsPlayground.tabsModalMode'
 
 /** "Opening a popup modal listing all tabs" — asked for directly, since the tabs themselves are
  * deliberately *not* shown as a regular, always-visible tab strip ("only the name of the current tab will
@@ -21,6 +26,7 @@ export default function TabsModal({
   onActivate,
   onAdd,
   onSave,
+  onRename,
   onDiscard,
   onOpenFromFile,
   onCloseTab,
@@ -33,6 +39,8 @@ export default function TabsModal({
   onActivate: (id: string) => void
   onAdd: () => void
   onSave: (id: string) => void
+  /** Renames the tab — and, for a saved one, its file too, since a tab's name is its file's name. */
+  onRename: (id: string) => void
   onDiscard: (id: string) => void
   onOpenFromFile: (id: string) => void
   onCloseTab: (id: string) => void
@@ -48,7 +56,106 @@ export default function TabsModal({
   nestedModalOpen?: boolean
 }) {
   const [focusedId, setFocusedId] = useState<string | null>(activeId)
-  const focusedIndex = tabs.findIndex((t) => t.id === focusedId)
+  // Search, asked for directly: "add a search capability for this tabs list (and shortcuts for entering the
+  // search textbox and for refocusing the tabs list, and a shortcut for the add new tab button)." A plain,
+  // case-insensitive match on the tab's name; the list (keyboard and all) then works on the matches only.
+  const [query, setQuery] = useState('')
+  // The other mode, asked for directly: "a mode where each tab will have an index assigned to it (starting
+  // from 1 for the first tab) and, instead of the search textbox, a numeric textbox will be readily focused
+  // and upon pressing enter... the tab having the typed index will become the current tab." Remembered in
+  // the app's own state, so the popup opens in whichever mode was used last. Ctrl+G switches to it (the same
+  // "go to a number" key the page-number box of every paginated list uses), Ctrl+F back to search.
+  const [mode, setMode] = useState<TabsModalMode>('search')
+  const [number, setNumber] = useState('')
+  const [numberInvalid, setNumberInvalid] = useState(false)
+  // One box at a time — the search box or the number box — and this is whichever is shown.
+  const boxRef = useRef<HTMLInputElement>(null)
+  const needle = mode === 'search' ? query.trim().toLowerCase() : ''
+  const shown = needle ? tabs.filter((t) => t.name.toLowerCase().includes(needle)) : tabs
+  const focusedIndex = shown.findIndex((t) => t.id === focusedId)
+
+  useEffect(() => {
+    let alive = true
+    getAppState<string>(MODE_KEY)
+      .then((saved) => {
+        if (alive && saved === 'index') switchMode('index')
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  /** Shows `next`'s box, focused (the number box is the whole point of its mode, so it always takes the focus;
+   * the search box only does when asked for, with Ctrl+F). */
+  function switchMode(next: TabsModalMode, focus = next === 'index') {
+    setMode(next)
+    setQuery('')
+    setNumber('')
+    setNumberInvalid(false)
+    setAppState(MODE_KEY, next).catch(() => {})
+    if (focus) requestAnimationFrame(() => boxRef.current?.focus())
+  }
+
+  /** The number box: `n` (1-based) names the tab at that position, or nothing. */
+  function tabAtNumber(text: string): PlaygroundTab | null {
+    if (!/^\d+$/.test(text.trim())) return null
+    return tabs[Number(text.trim()) - 1] ?? null
+  }
+
+  /** Reordering while filtered: the matching tabs swap among the places they already hold, and every other
+   * tab stays exactly where it is — so dragging within a filtered list never moves a hidden tab. */
+  function reorderShown(next: PlaygroundTab[]) {
+    if (!needle) return onReorder(next)
+    const shownIds = new Set(shown.map((t) => t.id))
+    let k = 0
+    onReorder(tabs.map((t) => (shownIds.has(t.id) ? next[k++] : t)))
+  }
+
+  function focusList() {
+    boxRef.current?.blur()
+    if (focusedIndex < 0 && shown.length > 0) setFocusedId(shown[0].id)
+  }
+
+  function activate(tab: PlaygroundTab) {
+    onActivate(tab.id)
+    onClose()
+  }
+
+  // Ctrl+F → the search box, Ctrl+L → back to the list, Ctrl+N → add a tab. Not Ctrl+S for the search box (as
+  // in the Notes popups): Ctrl+S already saves the active tab in this app. Ctrl+F and Ctrl+L work from inside
+  // the search box too, like Ctrl+S does in those popups. Off while another popup is open on top of this one.
+  const shortcuts = useRef({ focusList, onAdd, nestedModalOpen, mode, switchMode })
+  shortcuts.current = { focusList, onAdd, nestedModalOpen, mode, switchMode }
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      const s = shortcuts.current
+      if (s.nestedModalOpen || e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return
+      const key = e.key.toLowerCase()
+      if (key === 'i') {
+        // Toggles between the two modes, asked for directly: "add a shortcut for toggling this mode too."
+        e.preventDefault()
+        s.switchMode(s.mode === 'search' ? 'index' : 'search', true)
+      } else if (key === 'f' || key === 'g') {
+        e.preventDefault()
+        const wanted: TabsModalMode = key === 'f' ? 'search' : 'index'
+        if (s.mode !== wanted) s.switchMode(wanted, true)
+        else {
+          boxRef.current?.focus()
+          boxRef.current?.select()
+        }
+      } else if (key === 'l') {
+        e.preventDefault()
+        s.focusList()
+      } else if (key === 'n') {
+        e.preventDefault()
+        s.onAdd()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   // "Enter does switch to the focused tab, but only if the focused panel before the modal loaded was the
   // script panel" — reported live, and traced to a real, concrete, 100%-reproducible cause: this modal's
@@ -74,43 +181,106 @@ export default function TabsModal({
   }, [])
 
   useModalListKeyboard({
-    count: tabs.length,
+    count: shown.length,
     focused: focusedIndex,
-    setFocused: (i) => setFocusedId(tabs[i]?.id ?? null),
+    setFocused: (i) => setFocusedId(shown[i]?.id ?? null),
     onActivate: (i) => {
-      const tab = tabs[i]
-      if (tab) {
-        onActivate(tab.id)
-        onClose()
-      }
+      const tab = shown[i]
+      if (tab) activate(tab)
     },
     enabled: !nestedModalOpen,
   })
 
   return (
     <Modal title="JS Playground — tabs" onClose={onClose} wide>
+      <div className="js-playground-tabs-box">
+        {mode === 'search' ? (
+          <input
+            key="search"
+            ref={boxRef}
+            type="search"
+            value={query}
+            placeholder="Search tabs by name (Ctrl+F)"
+            aria-label="Search tabs by name"
+            onChange={(e) => {
+              setQuery(e.target.value)
+              // The focus follows the first match as the person types, so Enter opens what they're looking at.
+              const n = e.target.value.trim().toLowerCase()
+              const first = n ? tabs.find((t) => t.name.toLowerCase().includes(n)) : tabs[0]
+              setFocusedId(first?.id ?? null)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                const tab = shown[focusedIndex] ?? shown[0]
+                if (tab) activate(tab)
+              } else if (e.key === 'ArrowDown') {
+                // Down from the search box goes on into the list, the same as Ctrl+L.
+                e.preventDefault()
+                focusList()
+              }
+            }}
+          />
+        ) : (
+          <input
+            key="index"
+            ref={boxRef}
+            type="text"
+            inputMode="numeric"
+            value={number}
+            className={numberInvalid ? 'invalid' : ''}
+            placeholder={`Tab number, 1–${tabs.length} — Enter switches to it (Ctrl+G)`}
+            aria-label="Number of the tab to switch to"
+            onChange={(e) => {
+              const text = e.target.value.replace(/[^\d]/g, '')
+              setNumber(text)
+              setNumberInvalid(false)
+              // The list's focus follows the typed number, so it's plain which tab Enter will open.
+              const tab = tabAtNumber(text)
+              if (tab) setFocusedId(tab.id)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                const tab = tabAtNumber(number)
+                if (tab) activate(tab)
+                else setNumberInvalid(true)
+              } else if (e.key === 'ArrowDown') {
+                e.preventDefault()
+                focusList()
+              }
+            }}
+          />
+        )}
+        <IconButton
+          icon={mode === 'search' ? Hash : Search}
+          label={mode === 'search' ? 'Go to a tab by its number instead (Ctrl+I)' : 'Search tabs by name instead (Ctrl+I)'}
+          onClick={() => switchMode(mode === 'search' ? 'index' : 'search', true)}
+        />
+      </div>
+      {numberInvalid && <div className="error-banner">There's no tab number {number || '(empty)'} — the tabs are numbered 1 to {tabs.length}.</div>}
+      {shown.length === 0 && <p className="muted">No tab's name matches "{query.trim()}".</p>}
       <ReorderList
-        items={tabs}
+        items={shown}
         getId={(t) => t.id}
-        onChange={onReorder}
+        onChange={reorderShown}
         renderItem={(tab) => {
           const dirty = isTabDirty(tab)
-          const index = tabs.findIndex((t) => t.id === tab.id)
+          const index = shown.findIndex((t) => t.id === tab.id)
           return (
-            <div className="window-item-row" {...kbdItem(focusedIndex, index, (i) => setFocusedId(tabs[i]?.id ?? null))}>
+            <div className="window-item-row" {...kbdItem(focusedIndex, index, (i) => setFocusedId(shown[i]?.id ?? null))}>
               <button
                 type="button"
                 className={`entry-name window-item-main link-button ${tab.id === activeId ? 'active' : ''}`}
-                onClick={() => {
-                  onActivate(tab.id)
-                  onClose()
-                }}
+                onClick={() => activate(tab)}
               >
+                {mode === 'index' && <span className="js-playground-tab-number">{tabs.indexOf(tab) + 1}</span>}
                 {tab.name}
                 {dirty && <span className="muted"> — unsaved changes</span>}
               </button>
               <span className="row-actions">
                 <IconButton icon={Save} label={`Save "${tab.name}"`} onClick={() => onSave(tab.id)} disabled={!dirty} />
+                <IconButton icon={Pencil} label={`Rename "${tab.name}"${tab.saved ? ' and its saved file' : ''}`} onClick={() => onRename(tab.id)} />
                 <IconButton icon={RotateCcw} label={`Discard "${tab.name}"'s unsaved changes`} onClick={() => onDiscard(tab.id)} disabled={!tab.saved || !dirty} />
                 <IconButton icon={FolderOpen} label={`Open a saved file into "${tab.name}"`} onClick={() => onOpenFromFile(tab.id)} />
                 <IconButton icon={X} label={`Close "${tab.name}"`} onClick={() => onCloseTab(tab.id)} />
@@ -124,7 +294,7 @@ export default function TabsModal({
           Close
         </button>
         <button type="button" className="primary" onClick={onAdd}>
-          <Plus size={14} aria-hidden="true" /> Add a tab
+          <Plus size={14} aria-hidden="true" /> Add a tab (Ctrl+N)
         </button>
       </div>
     </Modal>

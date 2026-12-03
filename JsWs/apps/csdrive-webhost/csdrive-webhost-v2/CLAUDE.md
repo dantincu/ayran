@@ -5750,3 +5750,74 @@ content into the target tab (confirmed via the tabs list's own row text, not the
 "open a saved file into this tab" from the tabs list acts on *that* row's tab specifically, not necessarily
 whichever tab happens to be active, unchanged from before this session). `npx tsc -b` (forced, not merely
 incremental) and `npm run build` both clean throughout; no Rust change, so `cargo test --lib` doesn't apply.
+
+## Renaming a JS Playground tab, and a maximized tabs list
+
+**"I should be able to manually change the title of a tab after saving it for the first time."** Before this, a
+tab's name could only be set by the first "Save this tab as…" prompt (or by opening a file into it). A **Rename**
+action (`Pencil`) now sits beside the tab's name in the toolbar and on each row of the tabs list
+(`TabsModal.tsx`'s `onRename`), opening the same `NamePromptModal` with the same validation as saving
+(`sanitizeTabName`). **A tab's name is its file's name, so renaming a saved tab renames its file too**
+(`saveDirectory.ts`'s `renameSavedFile`, over `fileRoots.ts`'s `renameRootPath`): only the file is renamed —
+unsaved edits stay unsaved, and its content isn't rewritten. **An existing file of the new name is refused, never
+replaced**, with the error shown in the prompt (a case-only change of the same file is allowed). An unsaved tab is
+simply relabeled. `NamePromptModal` also had a pre-existing bug fixed: when `onSubmit` returned without closing
+(declining "Replace it?" while saving), `busy` stayed set and OK stayed disabled for good; it is now cleared in a
+`finally`.
+
+**"If I maximize the tabs popup, the list of tabs does not resize vertically."** `.reorder-items` has a fixed
+`max-height: 320px`. In a maximized popup (`.modal-panel.maximized`, `App.css`), the body, `.reorder-list` and
+`.reorder-items` now take `flex: 1; min-height: 0` and the cap is lifted, so the list fills the popup's new height and
+scrolls inside it. This applies to every maximized popup holding a `ReorderList` (the clipboard manager too); a
+popup that isn't maximized keeps the 320px cap.
+
+Verified live (isolated debug instance, its own WebView2 profile and CDP port, through the real UI): a tab saved as
+`rename-a` then renamed to `rename-b` — the prompt came pre-filled with the old name, `rename-a.js` was gone and
+`rename-b.js` existed with the last-saved content, and the tab kept its unsaved mark; renaming to `rename-c` while
+`rename-c.js` existed showed the refusal with OK still enabled and left the tab and file alone. With 13 tabs, the
+list measured 320px in a 496px popup, and 549px in a 725px popup once maximized, with the popup body itself no
+longer scrolling. `npm run build` clean; no Rust change.
+
+**Dragging shows where the rows will land** (asked for directly: "while keeping the pointer pressed and hovering
+over other tab rows, add a space in the place where the current tab(s) would be inserted if dropped instantly,"
+updated live). Built into `ReorderList.tsx` itself, so every reorderable list gets it (window/tab/tab-group lists,
+the clipboard manager), not only the JS Playground's tabs popup. Each `dragover` on a row works out an insertion
+point from which half of the row the pointer is in and renders an empty `<li class="reorder-drop-gap">` there,
+dashed in the accent colour and as tall as the rows being moved; the dragged rows are dimmed (`.dragging`). No gap
+is shown where dropping would change nothing, and leaving the list removes it (a drop outside moves nothing). The
+drop itself happens on the list (`<ul onDrop>`), so releasing over the gap or the spaces between rows works.
+**Dragging a checked row carries every checked row**, in their own order — the same block the up/down arrows move;
+an unchecked row moves on its own (before, a drag only ever moved the one row under the pointer).
+
+**Searching the tabs popup** (asked for together with shortcuts): a search box above the list filters the tabs by
+name (case-insensitive); the list keys, the focus and Enter then work on the matches only, and the focus follows
+the first match while typing. **Ctrl+F** goes to the search box — not Ctrl+S as in the Notes popups, since
+Ctrl+S saves the active tab here — **Ctrl+L** (or Down in the box) goes back to the list, **Ctrl+N** adds a tab.
+All three are off while another popup is open over this one. Reordering while filtered swaps the matching tabs
+among the places they already hold; the hidden tabs never move (`reorderShown`).
+
+Verified live (isolated debug instance, real CDP; HTML5 drag events dispatched from the page, since CDP can't drive a
+native drag session): hovering the lower half of row 2 put the gap at 3, the upper half of row 4 at 4, the upper
+half of the dragged row itself showed none, and past the last row at the end; the gap measured the row's 44px,
+and 92px for two checked rows; dropping moved exactly what the gap showed, and a screenshot mid-drag showed the
+dimmed row and the dashed space. Ctrl+F focused the box, filtering left only the matches with the focus on the
+first, Ctrl+L and Down left the box, a no-match search said so, Ctrl+N added a tab, and with "xx" matching two of
+seven tabs, swapping them moved only those two. `npm run build` clean; no Rust change.
+
+**A "go to tab number" mode for the tabs popup** (asked for directly: "a mode where each tab will have an index
+assigned to it (starting from 1 for the first tab) and, instead of the search textbox, a numeric textbox will be
+readily focused and upon pressing enter... the tab having the typed index will become the current tab," then "add a
+shortcut for toggling this mode too"). `TabsModal.tsx` has two modes, `search` and `index`, one box shown at a time
+with a toggle button beside it. In number mode each row shows its 1-based position (`.js-playground-tab-number`), the
+number box takes the focus, only digits are kept, the list's keyboard focus follows the typed number, and Enter
+switches to that tab and closes the popup; a number no tab has turns the box red (`invalid`, as `Pagination`'s
+page box does) with a message, and the popup stays open. **The mode is remembered** (`jsPlayground.tabsModalMode`, the
+app's own state), so the popup opens in whichever was used last, with the number box already focused in number mode.
+Shortcuts: **Ctrl+G** to number mode (the "go to a number" key of every paginated list's page box), **Ctrl+F** to
+search, **Ctrl+I** toggles; Ctrl+L and Down still leave either box for the list.
+
+Verified live (isolated debug instance, real CDP, through the real popup): Ctrl+G showed the numeric box focused and
+the numbers 1–5 on the rows; typing 3 moved the list's focus to the third tab; 99 + Enter turned the box red with
+"There's no tab number 99 — the tabs are numbered 1 to 5." and left the popup open; "a4b" became "4"; 4 + Enter
+closed the popup with the fourth tab active; reopening came back in number mode with the box focused; Ctrl+I toggled
+to search and back, Ctrl+F went to search, and the toggle button switched modes. `npm run build` clean; no Rust change.

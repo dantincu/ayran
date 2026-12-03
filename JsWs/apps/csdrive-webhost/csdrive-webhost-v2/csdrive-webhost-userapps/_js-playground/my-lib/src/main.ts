@@ -20,6 +20,12 @@ const $a: MyLibNamespace = {
     s: await fetchSources()
 };
 
+const $prevA = (window as any).$a;
+
+if ("function" === typeof $prevA) {
+    await $prevA($a);
+}
+
 window.$a = $a;
 
 console.log("My lib has been initialized");

@@ -41,6 +41,31 @@
   max-width: 220px;
 }
 
+/* The tabs popup's own box (search, or "go to tab number") with its mode toggle beside it, and each row's
+   number while the number mode is on. */
+.js-playground-tabs-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.js-playground-tabs-box input {
+  flex: 1;
+  min-width: 0;
+}
+
+.js-playground-tab-number {
+  display: inline-block;
+  min-width: 2.2em;
+  margin-right: 8px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--row-hover);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
 /* Every internal tab's own editor/terminal/output/custom-panel stays mounted at all times — "each tab will
    have its own js code, its own output pane and the same with the other 2 panels," switching never loses
    any of it (Monaco's undo history, the terminal's own grid, the custom panel's own DOM content) — only

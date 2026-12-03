@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
-import { ArrowLeft, Columns3, Eraser, HelpCircle, LayoutGrid, Layers, List, Play, RotateCcw, Save } from 'lucide-react'
+import { ArrowLeft, Columns3, Eraser, HelpCircle, LayoutGrid, Layers, List, Pencil, Play, RotateCcw, Save } from 'lucide-react'
 import CodeEditor from '../../components/CodeEditor'
 import type { CodeEditorHandle } from '../../components/CodeEditor'
 import ConsoleValue from '../../components/ConsoleValue'
@@ -21,7 +21,7 @@ import type { TerminalHandle, TerminalKeyEvent } from './TerminalPanel'
 import FourPanelGrid from './FourPanelGrid'
 import type { ColHidden, DividerHidden, FourPanelGridHandle, FourPanelLayoutState, RowHidden } from './FourPanelGrid'
 import { isTabDirty, loadPlaygroundTabs, makeBlankTab, sanitizeTabName, savePlaygroundTabs, type PlaygroundTabsState, type SavedLocation } from './playgroundTabs'
-import { fileNameForTabName, getSaveDirectory, pickNewSaveDirectory, readSavedFile, savedFileExists, writeSavedFile, type SaveLocation } from './saveDirectory'
+import { fileNameForTabName, getSaveDirectory, pickNewSaveDirectory, readSavedFile, renameSavedFile, savedFileExists, writeSavedFile, type SaveLocation } from './saveDirectory'
 import TabsModal from './TabsModal'
 import NamePromptModal from './NamePromptModal'
 import OpenFromFileModal from './OpenFromFileModal'
@@ -172,6 +172,9 @@ export default function JsPlaygroundApp() {
   const [savePrompt, setSavePrompt] = useState<{ id: string; closeAfter: boolean } | null>(null)
   const [openingIntoTabId, setOpeningIntoTabId] = useState<string | null>(null)
   const [closingTabId, setClosingTabId] = useState<string | null>(null)
+  // The tab "Rename…" is acting on — asked for directly: "I should be able to manually change the title of a
+  // tab after saving it for the first time." For a saved tab its file is renamed too (see the modal below).
+  const [renamingTabId, setRenamingTabId] = useState<string | null>(null)
   // The configured name of the shared `window.<name>` namespace object `jsPlayground` lives under (default
   // `"ayran"`, admin-configurable — see `lib/ayranGlobalName.ts`) — read once, purely so the help text and
   // the toolbar hint can show the *real*, current name rather than a hardcoded one that could drift from it.
@@ -865,6 +868,7 @@ export default function JsPlaygroundApp() {
           {activeTab.name}
           {activeDirty && <span className="muted"> *</span>}
         </span>
+        <IconButton icon={Pencil} label={`Rename "${activeTab.name}"${activeTab.saved ? ' and its saved file' : ''}`} onClick={() => setRenamingTabId(activeTab.id)} />
         <IconButton icon={Save} label={`Save "${activeTab.name}" (Ctrl+S)`} onClick={() => saveTab(activeTab.id).catch(() => {})} disabled={!activeDirty} />
         <IconButton icon={List} label="Tabs… (Ctrl+T)" onClick={() => setTabsModalOpen(true)} />
         <IconButton icon={Layers} label="Manage profiles…" onClick={() => setProfilesModalOpen(true)} />
@@ -968,11 +972,49 @@ export default function JsPlaygroundApp() {
           onActivate={activateTab}
           onAdd={addTab}
           onSave={(id) => saveTab(id).catch(() => {})}
+          onRename={(id) => setRenamingTabId(id)}
           onDiscard={(id) => discardTab(id).catch(() => {})}
           onOpenFromFile={(id) => setOpeningIntoTabId(id)}
           onCloseTab={requestCloseTab}
           onClose={() => setTabsModalOpen(false)}
-          nestedModalOpen={savePrompt !== null || openingIntoTabId !== null || closingTabId !== null}
+          nestedModalOpen={savePrompt !== null || openingIntoTabId !== null || closingTabId !== null || renamingTabId !== null}
+        />
+      )}
+      {renamingTabId && (
+        <NamePromptModal
+          title="Rename this tab"
+          label="Name"
+          initialValue={tabsState.tabs.find((t) => t.id === renamingTabId)?.name ?? ''}
+          validate={(name) => {
+            if (!name) return 'Type a name.'
+            if (!sanitizeTabName(name)) return 'That name has no valid characters left.'
+            return null
+          }}
+          onSubmit={async (name) => {
+            const id = renamingTabId
+            const tab = tabsStateRef.current?.tabs.find((t) => t.id === id)
+            if (!tab) throw new Error('That tab is gone.')
+            const sanitized = sanitizeTabName(name)
+            let saved = tab.saved
+            // A tab's name is its file's name, so a saved tab's file follows the new name. Only the file is
+            // renamed: unsaved edits stay unsaved, and nothing is ever written over — an existing file of the
+            // new name is refused rather than replaced.
+            if (saved) {
+              const fileName = fileNameForTabName(sanitized)
+              if (fileName !== saved.name) {
+                const location = savedAsLocation(saved)
+                const sameFileOtherCase = fileName.toLowerCase() === saved.name.toLowerCase()
+                if (!sameFileOtherCase && (await savedFileExists(location, fileName))) {
+                  throw new Error(`"${fileName}" already exists in that folder. Choose another name.`)
+                }
+                await renameSavedFile(location, saved.name, fileName)
+                saved = { ...saved, name: fileName }
+              }
+            }
+            updateTabs((prev) => ({ ...prev, tabs: prev.tabs.map((t) => (t.id === id ? { ...t, name: sanitized, saved } : t)) }))
+            setRenamingTabId(null)
+          }}
+          onClose={() => setRenamingTabId(null)}
         />
       )}
       {savePrompt && (

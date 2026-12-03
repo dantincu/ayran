@@ -39,6 +39,9 @@ export default function NamePromptModal({
       await onSubmit(trimmed)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      // `onSubmit` can also return without closing the dialog (the person declined "Replace it?"), so OK
+      // has to come back either way, not only after an error.
       setBusy(false)
     }
   }

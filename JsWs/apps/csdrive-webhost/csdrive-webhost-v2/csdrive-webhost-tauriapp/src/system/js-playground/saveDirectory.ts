@@ -1,5 +1,5 @@
 import { getAppState, setAppState } from '../../lib/appState'
-import { getUserRoot, loadSavedRoots, pickNewRoot, listRootDir, readRootTextFile, writeRootTextFile, mkdirRoot, rootPathExists, type FileRoot } from '../../lib/fileRoots'
+import { getUserRoot, loadSavedRoots, pickNewRoot, listRootDir, readRootTextFile, writeRootTextFile, mkdirRoot, rootPathExists, renameRootPath, type FileRoot } from '../../lib/fileRoots'
 import { joinRelative } from '../../lib/localFs'
 
 export type { FileRoot }
@@ -102,6 +102,12 @@ export async function readSavedFile(location: SaveLocation, name: string): Promi
 
 export async function writeSavedFile(location: SaveLocation, name: string, content: string): Promise<void> {
   await writeRootTextFile(location, joinRelative(location.path, name), content)
+}
+
+/** Renames a saved file inside the save location's folder — what renaming an already-saved tab does,
+ * since a tab's name is its file's name. */
+export async function renameSavedFile(location: SaveLocation, from: string, to: string): Promise<void> {
+  await renameRootPath(location, joinRelative(location.path, from), joinRelative(location.path, to))
 }
 
 export async function savedFileExists(location: SaveLocation, name: string): Promise<boolean> {
