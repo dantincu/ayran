@@ -5599,6 +5599,8 @@ no-op there), and it is the only path CDP can test. The event goes to every wind
 Playground listens for it. A system-wide hotkey another program registered (`RegisterHotKey`) would still
 take the key first; nothing here can fix that.
 
+**The same shortcuts then left a stray accent in front of the next character typed** (reported live: "the first character I see typed in the editor is an unwanted one (weird characters mostly)"). The person's layout is **Romanian (Programmers)**, where AltGr+1..4 are *dead keys* (`~ ˇ ^ ˘`): by the time the hook runs the layout has already started composing, and marking the key handled doesn't undo that, so Ctrl+Alt+1 then `aa` typed `~aa`. The hook now calls `clear_dead_key()` (`window_accelerators_windows.rs`) right after handling the shortcut: it has the layout translate a Space with no modifier held (`ToUnicodeEx`), which finishes the composition and discards it. The pending state belongs to the keyboard layout, so doing it in the host process clears it for WebView2's input thread too. Verified live with real OS keystrokes (`keybd_event`): Ctrl+Alt+1 then `ab` typed `ab` in Monaco, and Ctrl+Alt+2 then `ab` echoed `a`, `b` in the terminal. Ctrl+letter shortcuts can't start a dead key, so only these four were affected.
+
 **A deployment mistake was caught by this pass.** The exe running in production had been taken to contain the
 first version of this fix, but `grep -ac csdrive-focus-panel` found no such string in it: the source had a
 compile error (`app_handle()` needs `tauri::Manager` in scope) and no build after it had succeeded, so the

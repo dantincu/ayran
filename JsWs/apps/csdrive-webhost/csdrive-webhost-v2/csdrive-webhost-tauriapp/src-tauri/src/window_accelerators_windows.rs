@@ -39,7 +39,7 @@
 
 use tauri::{Emitter, Manager, WebviewWindow};
 use webview2_com::AcceleratorKeyPressedEventHandler;
-use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, GetKeyboardLayout, ToUnicodeEx};
 
 /// `VK_MENU` — the Alt key's virtual-key code, either side (`VK_LMENU`/`VK_RMENU` are reported as this).
 const VK_MENU: u32 = 0x12;
@@ -63,6 +63,33 @@ const FOCUS_PANEL_EVENT: &str = "csdrive-focus-panel";
 fn key_is_down(vk: i32) -> bool {
     // SAFETY: a plain, side-effect-free Win32 query of the current keyboard state.
     unsafe { (GetKeyState(vk) as u16 & 0x8000) != 0 }
+}
+
+/// `VK_SPACE`, fed to the layout to flush a pending dead key (see `clear_dead_key`).
+const VK_SPACE: u32 = 0x20;
+
+/// Clears a **dead key** the shortcut itself left pending. On a layout where Ctrl+Alt is AltGr and AltGr+digit
+/// is a dead key (Romanian (Programmers): AltGr+1..4 are the accents `~ ˇ ^ ˘`), the layout has already
+/// started composing by the time this hook runs — so the next character the person typed came out with the
+/// accent in front of it (reported live: "the first character I see typed in the editor is an unwanted one").
+/// Marking the key `Handled` stops the page from seeing it, but not the layout's own pending accent. Asking
+/// the layout to translate a Space, with no modifier held, finishes the composition (a dead key followed by
+/// a Space yields the bare accent) and leaves nothing pending; the translated text is thrown away. The
+/// pending state is the keyboard layout's own, not this thread's alone, which is why doing this here clears
+/// it for the webview's own input thread too. Called twice: a layout may need a second Space when the
+/// first translation itself reports a dead key (`ToUnicodeEx` answering below zero).
+fn clear_dead_key() {
+    let state = [0u8; 256];
+    let mut out = [0u16; 8];
+    // SAFETY: plain Win32 calls on local buffers; `GetKeyboardLayout(0)` is this thread's layout.
+    unsafe {
+        let layout = GetKeyboardLayout(0);
+        for _ in 0..2 {
+            if ToUnicodeEx(VK_SPACE, 0x39, &state, &mut out, 0, Some(layout)) >= 0 {
+                break;
+            }
+        }
+    }
 }
 
 fn focus_panel_digit(virtual_key: u32) -> Option<&'static str> {
@@ -95,6 +122,7 @@ pub fn install(window: &WebviewWindow) {
                 } else if let Some(digit) = focus_panel_digit(virtual_key) {
                     if key_is_down(VK_CONTROL) && key_is_down(VK_MENU as i32) {
                         args.SetHandled(true)?;
+                        clear_dead_key();
                         let _ = app.emit_to(&guid, FOCUS_PANEL_EVENT, digit);
                     }
                 }
