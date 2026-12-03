@@ -4,7 +4,7 @@ import IconButton from '../../components/IconButton'
 import Modal from '../../components/Modal'
 import { kbdItem, useModalListKeyboard } from '../../lib/keyboard'
 import { joinRelative } from '../../lib/localFs'
-import { chooseSaveDirectory, listCandidateSaveDirectories, listSaveDirectoryEntries, makeSaveSubfolder, pickNewSaveDirectory, type FileRoot, type SaveLocation } from './saveDirectory'
+import { chooseSaveDirectory, listCandidateSaveDirectories, listSaveDirectoryEntries, makeSaveSubfolder, pickNewSaveDirectory, type DirectoryKind, type FileRoot, type SaveLocation } from './saveDirectory'
 
 /** "Where can I specify (for a profile) the location of the folder where the user saves/loads scripts
  * to/from?" — reported live: there genuinely was no answer, anywhere in the UI. `OpenFromFileModal.tsx` had
@@ -25,7 +25,7 @@ import { chooseSaveDirectory, listCandidateSaveDirectories, listSaveDirectoryEnt
  * than reused directly, since that component is wired to Notes' own `FileSource`/notebook concepts and a
  * Filen-account tier this feature doesn't support (see `saveDirectory.ts`'s own disclosed gap); this one is
  * plain `lib/fileRoots.ts` all the way through, local roots only. */
-export default function SaveDirectoryModal({ current, onChoose, onClose }: { current: SaveLocation | null; onChoose: (location: SaveLocation) => void; onClose: () => void }) {
+export default function SaveDirectoryModal({ current, onChoose, onClose, kind = 'scripts' }: { current: SaveLocation | null; onChoose: (location: SaveLocation) => void; onClose: () => void; kind?: DirectoryKind }) {
   const [roots, setRoots] = useState<FileRoot[] | null>(null)
   const [rootId, setRootId] = useState<string | null>(null)
   const [path, setPath] = useState('')
@@ -106,7 +106,7 @@ export default function SaveDirectoryModal({ current, onChoose, onClose }: { cur
   async function addRoot() {
     setError(null)
     try {
-      const picked = await pickNewSaveDirectory()
+      const picked = await pickNewSaveDirectory(kind)
       if (picked) {
         setRoots((prev) => (prev && prev.some((r) => r.id === picked.id) ? prev : [...(prev ?? []), { id: picked.id, label: picked.label }]))
         switchRoot(picked.id)
@@ -142,7 +142,7 @@ export default function SaveDirectoryModal({ current, onChoose, onClose }: { cur
     setError(null)
     try {
       const location: SaveLocation = { id: root.id, label: root.label, path }
-      await chooseSaveDirectory(location)
+      await chooseSaveDirectory(location, kind)
       onChoose(location)
       onClose()
     } catch (e) {
@@ -168,7 +168,7 @@ export default function SaveDirectoryModal({ current, onChoose, onClose }: { cur
   const isCurrentLocation = !!current && !!root && current.id === root.id && current.path === path
 
   return (
-    <Modal title="Save folder for JS Playground scripts" onClose={onClose} wide>
+    <Modal title={kind === 'templates' ? 'Folder for JS Playground templates' : 'Save folder for JS Playground scripts'} onClose={onClose} wide>
       <p className="muted">Where "Save this tab as…" writes to, and "Open from a saved file…" lists from — one folder, shared by every tab of every JS Playground window.</p>
       {error && <div className="error-banner">{error}</div>}
 
@@ -245,7 +245,7 @@ export default function SaveDirectoryModal({ current, onChoose, onClose }: { cur
       )}
 
       <div className="dialog-actions">
-        <span className="muted picker-info">{isCurrentLocation ? 'This is the current save folder.' : ''}</span>
+        <span className="muted picker-info">{isCurrentLocation ? (kind === 'templates' ? 'This is the current templates folder.' : 'This is the current save folder.') : ''}</span>
         <button type="button" onClick={() => setNewFolderName(newFolderName === null ? '' : null)} disabled={!root}>
           New folder…
         </button>

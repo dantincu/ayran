@@ -5,16 +5,135 @@
  * `ayran` is the default. If you rename it there, rename the `ayran` property below to match.
  *
  * Mirrors what `JsPlaygroundApp.tsx` puts on the namespace — keep the two in step by hand.
+ *
+ * Everything that acts on a tab acts on the playground tab that is **active at the moment of the call** —
+ * not necessarily the tab whose code made it.
  */
 
 export {}
 
 declare global {
+  /** A key pressed — what `readKey()` resolves with, and what `terminal.onKeyDown` handlers receive. */
+  interface AyranKeyEvent {
+    key: string
+    code: string
+    ctrlKey: boolean
+    shiftKey: boolean
+    altKey: boolean
+    metaKey: boolean
+  }
+
+  /**
+   * One element of the array `jsPlayground.console.*` takes. Anything that isn't an object is printed as it
+   * is; an object is this config.
+   */
+  interface AyranLogItemConfig {
+    /** What gets printed. */
+    value: unknown
+    /**
+     * How many levels of `value` start expanded: `0` or absent starts collapsed, `1` opens its own members,
+     * `2` theirs too, and so on. Capped at 100 (so `Infinity` opens everything up to that).
+     */
+    expandTo?: number
+  }
+
+  /** The configurable counterparts of `console.*`: each takes one array of items (see `AyranLogItemConfig`). */
+  interface AyranPlaygroundConsole {
+    log(items: unknown[]): void
+    info(items: unknown[]): void
+    warn(items: unknown[]): void
+    error(items: unknown[]): void
+    debug(items: unknown[]): void
+  }
+
+  /** One cell of the terminal panel. `fg`/`bg` are CSS colors, normally `#rrggbb`. */
+  interface AyranTerminalCell {
+    ch: string
+    fg: string
+    bg: string
+  }
+
+  /**
+   * The terminal panel: a grid of character cells that does nothing by itself once a key handler is
+   * registered (with none, it echoes typed characters, Backspace and Enter).
+   */
+  interface AyranTerminal {
+    /** Changes the grid size (clamped to 400×150); what still fits keeps its place. */
+    resize(cols: number, rows: number): void
+    /** Sets one cell; an argument left out keeps that cell's own current value. Out of bounds does nothing. */
+    setCell(row: number, col: number, ch?: string, fg?: string, bg?: string): void
+    /** One cell, or `null` out of bounds. */
+    getCell(row: number, col: number): AyranTerminalCell | null
+    /** Blanks every cell, with these colors (the panel's own defaults when left out). */
+    clear(fg?: string, bg?: string): void
+    setCaret(row: number, col: number): void
+    showCaret(show: boolean): void
+    /** A linear selection, from start to end, rows in between selected whole. */
+    setSelection(startRow: number, startCol: number, endRow: number, endCol: number): void
+    clearSelection(): void
+    getSize(): { cols: number; rows: number }
+    focus(): void
+    /** Called for every key pressed while the panel has the focus. Returns a function that unsubscribes. */
+    onKeyDown(handler: (e: AyranKeyEvent) => void): () => void
+    /** The panel's own current colors, from the active theme, as `#rrggbb`. */
+    getDefaultColors(): { foreground: string; background: string }
+  }
+
+  /** The fourth panel: a plain DOM node of your own, kept for as long as its tab exists. */
+  interface AyranCustomPanel {
+    /** The node itself — fill it with `innerHTML`, `appendChild`, listeners… */
+    readonly root: HTMLDivElement
+    focus(): void
+  }
+
+  type AyranLayoutMode = 'grid' | 'row'
+  type AyranColumnHidden = 'none' | 'left' | 'right'
+  type AyranRowHidden = 'none' | 'top' | 'bottom'
+  type AyranDividerHidden = 'none' | 'left' | 'right'
+  /** A divider of the row layout: 0 between panels 1–2, 1 between 2–3, 2 between 3–4. */
+  type AyranDivider = 0 | 1 | 2
+
+  /** The 2×2 grid layout. The `press…Arrow` calls do exactly what clicking that arrow does. */
+  interface AyranGridLayout {
+    getState(): { colHidden: AyranColumnHidden; rowHidden: AyranRowHidden; colSplit: number; rowSplit: number }
+    setColumnHidden(value: AyranColumnHidden): void
+    setRowHidden(value: AyranRowHidden): void
+    /** The left column's share of the width, clamped to 0.1–0.9. */
+    setColumnSplit(fraction: number): void
+    /** The top row's share of the height, clamped to 0.1–0.9. */
+    setRowSplit(fraction: number): void
+    pressLeftArrow(): void
+    pressRightArrow(): void
+    pressUpArrow(): void
+    pressDownArrow(): void
+  }
+
+  /**
+   * The single-row layout (editor, terminal, output, custom panel, left to right). The `press…Arrow` calls do
+   * exactly what clicking that divider's arrow does.
+   */
+  interface AyranRowLayout {
+    getState(): { hidden: [AyranDividerHidden, AyranDividerHidden, AyranDividerHidden]; weights: [number, number, number, number] }
+    setWeights(weights: [number, number, number, number]): void
+    setDividerHidden(divider: AyranDivider, value: AyranDividerHidden): void
+    pressLeftArrow(divider: AyranDivider): void
+    pressRightArrow(divider: AyranDivider): void
+  }
+
+  /** The four panels' layout. Both modes' controls work whichever mode is showing. */
+  interface AyranLayout {
+    getMode(): AyranLayoutMode
+    setMode(mode: AyranLayoutMode): void
+    grid: AyranGridLayout
+    row: AyranRowLayout
+  }
+
   /** The JS Playground's own helpers, available to the editor's code and to every profile. */
   interface AyranJsPlayground {
     /**
-     * Runs a string of JavaScript as a fresh, top-level classic script (not `eval`: no access to the caller's
-     * locals, no return value). Replaces whatever script it most recently ran; never clears the output pane.
+     * Runs a string of JavaScript as a fresh, top-level module script (not `eval`: no access to the caller's
+     * locals, no return value; top-level `await` works). Replaces whatever script it most recently ran; never
+     * clears the output pane.
      */
     run(code: string): void
 
@@ -26,6 +145,23 @@ declare global {
 
     /** Reads a file of a connected Filen account as text. `path` is the path in the drive (e.g. `'/a/b.js'`). */
     readFilenFile(userId: number, path: string): Promise<string>
+
+    /** Replaces the active tab's code in the editor (saved like typing; the running code is unaffected). */
+    setCode(code: string): void
+
+    /** Log lines whose objects can start expanded — see `AyranPlaygroundConsole`. */
+    console: AyranPlaygroundConsole
+
+    /** Shows a prompt line in the output pane; resolves with the first key pressed (a bare modifier doesn't count). */
+    readKey(): Promise<AyranKeyEvent>
+    /** Shows a one-line box in the output pane; resolves on Enter with what was typed. */
+    readLine(): Promise<string>
+    /** Shows a multi-line box in the output pane; resolves on Shift+Enter with what was typed. */
+    readText(): Promise<string>
+
+    terminal: AyranTerminal
+    panel: AyranCustomPanel
+    layout: AyranLayout
   }
 
   /** The shared `window.ayran` namespace. Members are present only on the pages that define them. */

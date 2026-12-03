@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
-import { ArrowLeft, Columns3, Eraser, HelpCircle, LayoutGrid, Layers, List, Pencil, Play, RotateCcw, Save } from 'lucide-react'
+import { ArrowLeft, Columns3, Eraser, FileCode2, HelpCircle, LayoutGrid, Layers, List, Pencil, Play, RotateCcw, Save } from 'lucide-react'
 import CodeEditor from '../../components/CodeEditor'
 import type { CodeEditorHandle } from '../../components/CodeEditor'
 import ConsoleValue from '../../components/ConsoleValue'
@@ -21,11 +21,12 @@ import type { TerminalHandle, TerminalKeyEvent } from './TerminalPanel'
 import FourPanelGrid from './FourPanelGrid'
 import type { ColHidden, DividerHidden, FourPanelGridHandle, FourPanelLayoutState, RowHidden } from './FourPanelGrid'
 import { isTabDirty, loadPlaygroundTabs, makeBlankTab, sanitizeTabName, savePlaygroundTabs, type PlaygroundTabsState, type SavedLocation } from './playgroundTabs'
-import { fileNameForTabName, getSaveDirectory, pickNewSaveDirectory, readSavedFile, renameSavedFile, savedFileExists, writeSavedFile, type SaveLocation } from './saveDirectory'
+import { fileNameForTabName, getSaveDirectory, readDefaultTemplate, pickNewSaveDirectory, readSavedFile, renameSavedFile, savedFileExists, writeSavedFile, type SaveLocation } from './saveDirectory'
 import TabsModal from './TabsModal'
 import NamePromptModal from './NamePromptModal'
 import OpenFromFileModal from './OpenFromFileModal'
 import CloseTabModal from './CloseTabModal'
+import TemplatesModal from './TemplatesModal'
 
 /** The combined `{mode, grid, row}` layout blob — "The sizes and toggle states of the 4 panels (along with
  * the aligned-horizontally mode)... persisted... just like the user-provided js-code" — one debounced-save
@@ -50,6 +51,47 @@ interface LogEntry {
    * real devtools console) rather than a JSON.stringify'd string that silently drops a function-valued
    * property (see `lib/consoleInspect.ts`'s own doc comment for the exact bug this replaces). */
   args: unknown[]
+  /** Per argument, how many levels start expanded (`ConsoleValue`'s `expandTo`) — only set by the
+   * `jsPlayground.console.log/info/warn/error/debug` calls; a plain `console.*` line has none, so all start collapsed. */
+  expandTo?: number[]
+}
+
+/** The most levels `expandTo` may open (larger values, `Infinity` included, are capped to this): a
+ * self-referencing value is already shown as `[Circular]` rather than expanded again, but a very deep, real
+ * structure would still turn into that many nested DOM levels at once. */
+const MAX_EXPAND_TO = 100
+
+/** The real `console` methods, captured when this module loads — before the output pane's own overrides
+ * replace them — so `jsPlayground.console.log/…` can still reach DevTools without going through (and printing twice
+ * via) those overrides. */
+const originalConsole: Record<OutputKind, (...args: unknown[]) => void> = {
+  log: console.log.bind(console),
+  info: console.info.bind(console),
+  warn: console.warn.bind(console),
+  error: console.error.bind(console),
+  debug: console.debug.bind(console),
+}
+
+/** Splits the one array `jsPlayground.console.log/info/…` takes into the arguments to print and how far to expand
+ * each. An element that isn't an object (a string, a number, `null`, a function…) is printed as it is, the
+ * way `console.log` prints it; an object is a config — `value` is what gets printed and `expandTo` how many
+ * levels of it start expanded. Anything other than an array is taken as a one-element array. */
+function configuredLogArgs(items: unknown): { args: unknown[]; expandTo: number[] } {
+  const list = Array.isArray(items) ? items : [items]
+  const args: unknown[] = []
+  const expandTo: number[] = []
+  for (const item of list) {
+    if (item !== null && typeof item === 'object') {
+      const config = item as { value?: unknown; expandTo?: unknown }
+      args.push(config.value)
+      const levels = Number(config.expandTo)
+      expandTo.push(levels > 0 ? Math.min(MAX_EXPAND_TO, Math.floor(levels)) : 0)
+    } else {
+      args.push(item)
+      expandTo.push(0)
+    }
+  }
+  return { args, expandTo }
 }
 
 /** The three interactive "read" calls (below) each show as one more entry in the same output pane a plain
@@ -171,6 +213,12 @@ export default function JsPlaygroundApp() {
   // so the file saved correctly, but the tab it belonged to was left open regardless.
   const [savePrompt, setSavePrompt] = useState<{ id: string; closeAfter: boolean } | null>(null)
   const [openingIntoTabId, setOpeningIntoTabId] = useState<string | null>(null)
+  // The tab "Load a template…" is acting on — the template's code replaces the tab's, nothing else changes.
+  const [templateIntoTabId, setTemplateIntoTabId] = useState<string | null>(null)
+  const [templatesModalOpen, setTemplatesModalOpen] = useState(false)
+  // The template open in the dedicated editor view — the profile editor's counterpart, saved to its file.
+  const [editingTemplate, setEditingTemplate] = useState<{ location: SaveLocation; name: string; code: string; original: string } | null>(null)
+  const editingTemplateRef = useRef<typeof editingTemplate>(null)
   const [closingTabId, setClosingTabId] = useState<string | null>(null)
   // The tab "Rename…" is acting on — asked for directly: "I should be able to manually change the title of a
   // tab after saving it for the first time." For a saved tab its file is renamed too (see the modal below).
@@ -217,6 +265,7 @@ export default function JsPlaygroundApp() {
   tabsStateRef.current = tabsState
   activeIdRef.current = tabsState?.activeId ?? null
   editingProfileRef.current = editingProfile
+  editingTemplateRef.current = editingTemplate
   editingOriginalRef.current = editingOriginal
   profilesRef.current = profiles
 
@@ -252,12 +301,12 @@ export default function JsPlaygroundApp() {
     scheduleTabsSave()
   }
 
-  const pushEntry = useCallback((kind: OutputKind, args: unknown[]) => {
+  const pushEntry = useCallback((kind: OutputKind, args: unknown[], expandTo?: number[]) => {
     const tabId = activeIdRef.current
     if (!tabId) return
     const id = nextEntryIdByTab.current.get(tabId) ?? 0
     nextEntryIdByTab.current.set(tabId, id + 1)
-    setEntriesByTab((prev) => ({ ...prev, [tabId]: appendCapped(prev[tabId] ?? [], { id, kind, args }) }))
+    setEntriesByTab((prev) => ({ ...prev, [tabId]: appendCapped(prev[tabId] ?? [], { id, kind, args, expandTo }) }))
   }, [])
 
   // The shared machinery behind `jsPlayground.readKey/readLine/readText` (below): append one new, not-yet-
@@ -398,6 +447,11 @@ export default function JsPlaygroundApp() {
         pressRightArrow: (divider: 0 | 1 | 2) => gridRef.current?.row.pressRightArrow(divider),
       },
     }
+    const configuredLog = (kind: OutputKind, items: unknown) => {
+      const { args, expandTo } = configuredLogArgs(items)
+      originalConsole[kind](...args)
+      pushEntry(kind, args, expandTo)
+    }
     const playground = {
       run: runScript,
       readFile: (root: string, path: string) => readTextFile(root, path),
@@ -405,6 +459,15 @@ export default function JsPlaygroundApp() {
       setCode: (value: string) => {
         const tabId = activeIdRef.current
         if (tabId) handleCodeChange(tabId, value)
+      },
+      // The configurable counterparts of the `console.*` overrides: one array, each object element a
+      // `{ value, expandTo }` config (`configuredLogArgs`). Forwarded to the real console too, like those are.
+      console: {
+        log: (items: unknown) => configuredLog('log', items),
+        info: (items: unknown) => configuredLog('info', items),
+        warn: (items: unknown) => configuredLog('warn', items),
+        error: (items: unknown) => configuredLog('error', items),
+        debug: (items: unknown) => configuredLog('debug', items),
       },
       readKey,
       readLine,
@@ -442,7 +505,7 @@ export default function JsPlaygroundApp() {
         if (w[namespaceName]) delete w[namespaceName]!.jsPlayground
       }
     }
-  }, [handleCodeChange, readKey, readLine, readText])
+  }, [handleCodeChange, readKey, readLine, readText, pushEntry])
 
   // Console interception and uncaught-error/unhandled-rejection capture both stay active for this page's
   // whole lifetime, not just while a run is in flight — a `setTimeout`/`setInterval`/`.then()` the typed
@@ -530,7 +593,7 @@ export default function JsPlaygroundApp() {
   // accidentally re-run the whole script out from under its own still-pending Promise.
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (editingProfileRef.current || isTypingTarget(e.target)) return
+      if (editingProfileRef.current || editingTemplateRef.current || isTypingTarget(e.target)) return
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key === 'Enter') {
         e.preventDefault()
         run()
@@ -575,7 +638,7 @@ export default function JsPlaygroundApp() {
   //    exists there), and — a pure bonus, not the reason it was kept — it's also what a synthetic CDP
   //    keydown, which never goes through the native pipeline at all, still reaches in a test.
   const focusPanel = useCallback((digit: '1' | '2' | '3' | '4') => {
-    if (editingProfileRef.current || !activeIdRef.current) return
+    if (editingProfileRef.current || editingTemplateRef.current || !activeIdRef.current) return
     const tabId = activeIdRef.current
     if (digit === '1') editorHandles.current.get(tabId)?.focus()
     else if (digit === '2') terminalHandles.current.get(tabId)?.focus()
@@ -613,12 +676,26 @@ export default function JsPlaygroundApp() {
     updateTabs((prev) => (prev.activeId === id ? prev : { ...prev, activeId: id, previousId: prev.activeId }))
   }, [])
 
-  const addTab = useCallback(() => {
-    updateTabs((prev) => {
-      const tab = makeBlankTab(prev.tabs.map((t) => t.name))
-      return { tabs: [...prev.tabs, tab], activeId: tab.id, previousId: prev.activeId }
-    })
+  // A new tab shows at once, empty, then takes the default template's code (Manage templates…, the star) once
+  // it's read — kept as the tab's starting point (`savedCode`, with no file), so the tab isn't marked unsaved
+  // until it's edited. Left alone if it was already typed into in the meantime.
+  const fillWithDefaultTemplate = useCallback((id: string) => {
+    readDefaultTemplate()
+      .then((code) => {
+        if (code === null) return
+        updateTabs((prev) => ({
+          ...prev,
+          tabs: prev.tabs.map((t) => (t.id === id && !t.saved && t.code === '' ? { ...t, code, savedCode: code } : t)),
+        }))
+      })
+      .catch(() => {})
   }, [])
+
+  const addTab = useCallback(() => {
+    const tab = makeBlankTab((tabsStateRef.current?.tabs ?? []).map((t) => t.name))
+    updateTabs((prev) => ({ tabs: [...prev.tabs, tab], activeId: tab.id, previousId: prev.activeId }))
+    fillWithDefaultTemplate(tab.id)
+  }, [fillWithDefaultTemplate])
 
   // Ctrl+Tab's own "swap the last two, reversed" toggle — "keep a 2 items history of tabs and when hitting
   // that shortcut the 2 items history is reversed," asked for directly: switching *to* `previousId` is
@@ -733,7 +810,7 @@ export default function JsPlaygroundApp() {
   // regardless), so there's nothing to gain from consuming the keystroke in that brief window.
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (editingProfileRef.current || isTypingTarget(e.target) || !activeIdRef.current) return
+      if (editingProfileRef.current || editingTemplateRef.current || isTypingTarget(e.target) || !activeIdRef.current) return
       if (!(e.ctrlKey || e.metaKey)) return
       if (!e.shiftKey && !e.altKey && e.key.toLowerCase() === 't') {
         e.preventDefault()
@@ -789,6 +866,20 @@ export default function JsPlaygroundApp() {
     setProfilesModalOpen(true)
   }, [])
 
+  const closeTemplateEditor = useCallback(async () => {
+    const t = editingTemplateRef.current
+    if (t && t.code !== t.original && !(await confirm('Discard your unsaved changes to this template?'))) return
+    setEditingTemplate(null)
+    setTemplatesModalOpen(true)
+  }, [])
+
+  const saveTemplateEdits = useCallback(async () => {
+    const t = editingTemplateRef.current
+    if (!t) return
+    await writeSavedFile(t.location, t.name, t.code)
+    setEditingTemplate({ ...t, original: t.code })
+  }, [])
+
   // Ctrl+S saves — the profile being edited, if that dedicated view is open, otherwise the *active*
   // playground tab — the same shortcut every other text editor in this app already answers to (CLAUDE.md:
   // "Ctrl+S now saves in every text editor"). **Reported live as doing nothing at all in the main view**:
@@ -807,6 +898,11 @@ export default function JsPlaygroundApp() {
         saveProfileEdits()
         return
       }
+      if (editingTemplateRef.current) {
+        e.preventDefault()
+        saveTemplateEdits().catch(() => {})
+        return
+      }
       if (isTypingTarget(e.target)) return
       e.preventDefault()
       const id = activeIdRef.current
@@ -814,7 +910,7 @@ export default function JsPlaygroundApp() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [saveProfileEdits, saveTab])
+  }, [saveProfileEdits, saveTemplateEdits, saveTab])
 
   if (tabsState === null) {
     return <div className="js-playground-status muted">Loading…</div>
@@ -837,6 +933,33 @@ export default function JsPlaygroundApp() {
         <div className="js-playground-panes">
           <div className="js-playground-pane">
             <CodeEditor value={editingProfile.code} onChange={(value) => setEditingProfile({ ...editingProfile, code: value })} fileName="profile.js" />
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  if (editingTemplate) {
+    const templateDirty = editingTemplate.code !== editingTemplate.original
+    return (
+      <div className="js-playground">
+        <div className="js-playground-toolbar toolbar-actions js-playground-profile-header" data-primary-actions>
+          <IconButton icon={ArrowLeft} label="Back to the templates list" onClick={closeTemplateEditor} />
+          <span className="js-playground-template-name" title={editingTemplate.location.path ? `${editingTemplate.location.label}/${editingTemplate.location.path}` : editingTemplate.location.label}>
+            Template: {editingTemplate.name}
+            {templateDirty && <span className="muted"> *</span>}
+          </span>
+          <IconButton
+            icon={RotateCcw}
+            label="Discard your unsaved changes"
+            onClick={() => setEditingTemplate({ ...editingTemplate, code: editingTemplate.original })}
+            disabled={!templateDirty}
+          />
+          <IconButton icon={Save} label="Save (Ctrl+S)" onClick={() => saveTemplateEdits().catch(() => {})} disabled={!templateDirty} />
+        </div>
+        <div className="js-playground-panes">
+          <div className="js-playground-pane">
+            <CodeEditor value={editingTemplate.code} onChange={(value) => setEditingTemplate({ ...editingTemplate, code: value })} fileName={editingTemplate.name} />
           </div>
         </div>
       </div>
@@ -872,6 +995,7 @@ export default function JsPlaygroundApp() {
         <IconButton icon={Save} label={`Save "${activeTab.name}" (Ctrl+S)`} onClick={() => saveTab(activeTab.id).catch(() => {})} disabled={!activeDirty} />
         <IconButton icon={List} label="Tabs… (Ctrl+T)" onClick={() => setTabsModalOpen(true)} />
         <IconButton icon={Layers} label="Manage profiles…" onClick={() => setProfilesModalOpen(true)} />
+        <IconButton icon={FileCode2} label="Manage templates…" onClick={() => setTemplatesModalOpen(true)} />
         <IconButton icon={HelpCircle} label="What is this?" onClick={() => setHelpOpen(true)} />
         <span className="muted js-playground-hint">
           Ctrl+Shift+Enter runs the code{activeProfile ? ` · "${activeProfile.name}" runs automatically on open` : ''}
@@ -940,7 +1064,7 @@ export default function JsPlaygroundApp() {
                             <div key={entry.id} className={`js-playground-output-entry js-playground-output-${entry.kind}`}>
                               {entry.args.map((arg, i) => (
                                 <span key={i} className="js-playground-output-arg">
-                                  <ConsoleValue value={arg} topLevel />
+                                  <ConsoleValue value={arg} topLevel expandTo={entry.expandTo?.[i] ?? 0} />
                                 </span>
                               ))}
                             </div>
@@ -975,9 +1099,10 @@ export default function JsPlaygroundApp() {
           onRename={(id) => setRenamingTabId(id)}
           onDiscard={(id) => discardTab(id).catch(() => {})}
           onOpenFromFile={(id) => setOpeningIntoTabId(id)}
+          onLoadTemplate={(id) => setTemplateIntoTabId(id)}
           onCloseTab={requestCloseTab}
           onClose={() => setTabsModalOpen(false)}
-          nestedModalOpen={savePrompt !== null || openingIntoTabId !== null || closingTabId !== null || renamingTabId !== null}
+          nestedModalOpen={savePrompt !== null || openingIntoTabId !== null || templateIntoTabId !== null || closingTabId !== null || renamingTabId !== null}
         />
       )}
       {renamingTabId && (
@@ -1062,6 +1187,27 @@ export default function JsPlaygroundApp() {
           onClose={() => setOpeningIntoTabId(null)}
         />
       )}
+      {templateIntoTabId && (
+        <OpenFromFileModal
+          kind="templates"
+          onOpen={(_location, _name, content) => {
+            const id = templateIntoTabId
+            // Only the code: the tab keeps its name and its link to its own saved file (or stays unsaved), so
+            // its next Save goes to the scripts folder, never to the template.
+            updateTabs((prev) => ({ ...prev, tabs: prev.tabs.map((t) => (t.id === id ? { ...t, code: content } : t)) }))
+          }}
+          onClose={() => setTemplateIntoTabId(null)}
+        />
+      )}
+      {templatesModalOpen && (
+        <TemplatesModal
+          onEditTemplate={(location, name, code) => {
+            setTemplatesModalOpen(false)
+            setEditingTemplate({ location, name, code, original: code })
+          }}
+          onClose={() => setTemplatesModalOpen(false)}
+        />
+      )}
       {closingTabId && (
         <CloseTabModal
           name={tabsState.tabs.find((t) => t.id === closingTabId)?.name ?? ''}
@@ -1125,6 +1271,12 @@ export default function JsPlaygroundApp() {
               <code>{ayranName}.jsPlayground.readFilenFile(userId, path)</code> — reads a file from a connected Filen account as text.
             </li>
             <li>
+              <code>{ayranName}.jsPlayground.console.log([...])</code> (also <code>info</code>, <code>warn</code>, <code>error</code>, <code>debug</code>) — prints
+              like <code>console.log</code>, but takes <strong>one array</strong>. An element that isn't an object is printed as it is; an object is a
+              config: its <code>value</code> is what gets printed and <code>expandTo</code> is how many levels of it start expanded — e.g.{' '}
+              <code>{"jsPlayground.console.log(['state:', { value: state, expandTo: 2 }])"}</code>.
+            </li>
+            <li>
               <code>{ayranName}.jsPlayground.readKey()</code> / <code>readLine()</code> / <code>readText()</code> — each shows an interactive line in the
               *active tab's own* output pane and returns a <code>Promise</code>: <code>readKey()</code> resolves the instant any key is pressed, with its
               modifiers (<code>{'{ key, code, ctrlKey, shiftKey, altKey, metaKey }'}</code>); <code>readLine()</code> shows a one-line box and resolves on{' '}
@@ -1181,6 +1333,11 @@ export default function JsPlaygroundApp() {
             of those files into a tab, in place. A tab's own code, name and saved-file link, and the panel layout, are all saved **per window-tab** — a
             different tab of this same window (the admin's own "new tab"/"clone tab") has its own, independent set of playground tabs; the library of saved
             profiles itself (Manage profiles…), and the one remembered save folder, are shared by every window-tab.
+          </p>
+          <p className="muted">
+            <strong>Templates</strong> live in a folder of their own (Manage templates… — add, edit, rename, delete, and choose that folder).
+            "Load a template…" in the tabs list replaces a tab's code with one; the tab keeps its name and keeps saving to its own file in the
+            scripts folder, never to the template.
           </p>
           <p className="muted">
             <strong>Ctrl+Alt+1</strong> / <strong>Ctrl+Alt+2</strong> / <strong>Ctrl+Alt+3</strong> / <strong>Ctrl+Alt+4</strong> focus the editor / the

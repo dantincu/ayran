@@ -3,7 +3,7 @@ import { FolderOpen } from 'lucide-react'
 import Modal from '../../components/Modal'
 import IconButton from '../../components/IconButton'
 import { kbdItem, useModalListKeyboard } from '../../lib/keyboard'
-import { getSaveDirectory, listSavedFiles, readSavedFile, type SaveLocation } from './saveDirectory'
+import { getSaveDirectory, listSavedFiles, readSavedFile, type DirectoryKind, type SaveLocation } from './saveDirectory'
 import SaveDirectoryModal from './SaveDirectoryModal'
 
 /** "Any tab (saved or unsaved) can open the code from one of the files that have been saved in the chosen
@@ -15,7 +15,16 @@ import SaveDirectoryModal from './SaveDirectoryModal'
  * "Change folder…" opens the same `SaveDirectoryModal.tsx` the Profiles page's own "Change…" does — a
  * folder browser, not just a flat choice among existing roots — so a save location reached from here can
  * be a real subfolder too, not only a root's own top level, the same as every other way into this setting. */
-export default function OpenFromFileModal({ onOpen, onClose }: { onOpen: (location: SaveLocation, name: string, content: string) => void; onClose: () => void }) {
+export default function OpenFromFileModal({
+  onOpen,
+  onClose,
+  kind = 'scripts',
+}: {
+  onOpen: (location: SaveLocation, name: string, content: string) => void
+  onClose: () => void
+  /** `templates` lists the templates folder instead — the same modal, for "Load a template…". */
+  kind?: DirectoryKind
+}) {
   const [location, setLocation] = useState<SaveLocation | null | undefined>(undefined)
   const [files, setFiles] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -25,7 +34,7 @@ export default function OpenFromFileModal({ onOpen, onClose }: { onOpen: (locati
 
   useEffect(() => {
     let cancelled = false
-    getSaveDirectory().then((loc) => {
+    getSaveDirectory(kind).then((loc) => {
       if (cancelled) return
       setLocation(loc)
       if (loc) refresh(loc)
@@ -62,7 +71,7 @@ export default function OpenFromFileModal({ onOpen, onClose }: { onOpen: (locati
   useModalListKeyboard({ count: files.length, focused, setFocused, onActivate: (i) => open(files[i]), enabled: !changingFolder })
 
   return (
-    <Modal title="Open from a saved file…" onClose={onClose}>
+    <Modal title={kind === 'templates' ? 'Load a template…' : 'Open from a saved file…'} onClose={onClose}>
       {location ? (
         <p className="muted">
           In <strong>{location.path ? `${location.label}/${location.path}` : location.label}</strong>.{' '}
@@ -71,7 +80,7 @@ export default function OpenFromFileModal({ onOpen, onClose }: { onOpen: (locati
           </button>
         </p>
       ) : location === null ? (
-        <p className="muted">No save folder chosen yet.</p>
+        <p className="muted">{kind === 'templates' ? 'No templates folder chosen yet.' : 'No save folder chosen yet.'}</p>
       ) : (
         <p className="muted">Loading…</p>
       )}
@@ -105,6 +114,7 @@ export default function OpenFromFileModal({ onOpen, onClose }: { onOpen: (locati
       </div>
       {changingFolder && (
         <SaveDirectoryModal
+          kind={kind}
           current={location ?? null}
           onChoose={(picked) => {
             setLocation(picked)

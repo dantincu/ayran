@@ -526,3 +526,16 @@
 .js-playground-tabs-modal .reorder-item.selected:hover {
   background: color-mix(in srgb, var(--accent) 18%, var(--panel-bg));
 }
+
+/* The template editor's title — read-only (a template is renamed from Manage templates…), so plain text
+   where the profile editor has its editable name box. */
+.js-playground-template-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 600;
+  padding: 4px 8px;
+}

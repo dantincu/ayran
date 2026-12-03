@@ -45,7 +45,9 @@ export interface PlaygroundTabsState {
 
 export function isTabDirty(tab: PlaygroundTab): boolean {
   if (tab.saved) return tab.code !== tab.savedCode
-  return tab.code !== ''
+  // A never-saved tab is clean while it still holds what it started with: nothing, or the default template
+  // a new tab was given (kept in `savedCode`, with no file behind it).
+  return tab.code !== (tab.savedCode ?? '')
 }
 
 /** A fresh, unsaved tab — "Adding a new tab will first show a blank unsaved tab," asked for directly: a

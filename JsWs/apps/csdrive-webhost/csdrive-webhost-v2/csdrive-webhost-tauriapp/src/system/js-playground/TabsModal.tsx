@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { FolderOpen, Hash, Pencil, Plus, Save, RotateCcw, Search, X } from 'lucide-react'
+import { FileCode2, FolderOpen, Hash, Pencil, Plus, Save, RotateCcw, Search, X } from 'lucide-react'
 import { getAppState, setAppState } from '../../lib/appState'
 import Modal from '../../components/Modal'
 import IconButton from '../../components/IconButton'
@@ -29,6 +29,7 @@ export default function TabsModal({
   onRename,
   onDiscard,
   onOpenFromFile,
+  onLoadTemplate,
   onCloseTab,
   onClose,
   nestedModalOpen,
@@ -43,6 +44,8 @@ export default function TabsModal({
   onRename: (id: string) => void
   onDiscard: (id: string) => void
   onOpenFromFile: (id: string) => void
+  /** Replaces the tab's code with a template's; the tab keeps saving to its own file. */
+  onLoadTemplate: (id: string) => void
   onCloseTab: (id: string) => void
   onClose: () => void
   /** True while "Open a saved file…", "Save this tab as…" or the close-tab confirmation is open *on top of*
@@ -283,6 +286,7 @@ export default function TabsModal({
                 <IconButton icon={Pencil} label={`Rename "${tab.name}"${tab.saved ? ' and its saved file' : ''}`} onClick={() => onRename(tab.id)} />
                 <IconButton icon={RotateCcw} label={`Discard "${tab.name}"'s unsaved changes`} onClick={() => onDiscard(tab.id)} disabled={!tab.saved || !dirty} />
                 <IconButton icon={FolderOpen} label={`Open a saved file into "${tab.name}"`} onClick={() => onOpenFromFile(tab.id)} />
+                <IconButton icon={FileCode2} label={`Load a template into "${tab.name}" — it still saves to its own file`} onClick={() => onLoadTemplate(tab.id)} />
                 <IconButton icon={X} label={`Close "${tab.name}"`} onClick={() => onCloseTab(tab.id)} />
               </span>
             </div>

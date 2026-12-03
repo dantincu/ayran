@@ -1,5 +1,5 @@
 import { getAppState, setAppState } from '../../lib/appState'
-import { getUserRoot, loadSavedRoots, pickNewRoot, listRootDir, readRootTextFile, writeRootTextFile, mkdirRoot, rootPathExists, renameRootPath, type FileRoot } from '../../lib/fileRoots'
+import { getUserRoot, loadSavedRoots, pickNewRoot, listRootDir, readRootTextFile, writeRootTextFile, mkdirRoot, rootPathExists, renameRootPath, removeRootPath, type FileRoot } from '../../lib/fileRoots'
 import { joinRelative } from '../../lib/localFs'
 
 export type { FileRoot }
@@ -27,7 +27,16 @@ export type { FileRoot }
  * for in such precise detail; `jsPlayground.readFilenFile` already gives running *code* direct Filen access
  * regardless, so this is a gap in the *save-location picker* specifically, not in what a script can reach. */
 
-const SAVE_DIR_KEY = 'jsPlayground.saveDirectory'
+/** **Two such folders, each remembered on its own**: `scripts` — where a tab is saved to and opened from —
+ * and `templates` — script templates, loaded into a tab's code ("Load a template…") and edited from
+ * **Manage templates…**. Loading a template never links the tab to it: the tab keeps saving to its own file
+ * in the scripts folder (or, if it was never saved, asks for a name there). */
+export type DirectoryKind = 'scripts' | 'templates'
+
+const DIR_KEYS: Record<DirectoryKind, string> = {
+  scripts: 'jsPlayground.saveDirectory',
+  templates: 'jsPlayground.templatesDirectory',
+}
 
 /** A root plus a path within it — what the whole feature actually saves to and lists from. */
 export interface SaveLocation extends FileRoot {
@@ -40,16 +49,41 @@ interface StoredSaveLocation {
   path: string
 }
 
-export async function getSaveDirectory(): Promise<SaveLocation | null> {
-  const raw = await getAppState<unknown>(SAVE_DIR_KEY)
+export async function getSaveDirectory(kind: DirectoryKind = 'scripts'): Promise<SaveLocation | null> {
+  const raw = await getAppState<unknown>(DIR_KEYS[kind])
   if (typeof raw !== 'object' || raw === null) return null
   const r = raw as Partial<StoredSaveLocation>
   if (typeof r.root !== 'string' || typeof r.label !== 'string') return null
   return { id: r.root, label: r.label, path: typeof r.path === 'string' ? r.path : '' }
 }
 
-async function rememberSaveDirectory(location: SaveLocation): Promise<void> {
-  await setAppState(SAVE_DIR_KEY, { root: location.id, label: location.label, path: location.path } satisfies StoredSaveLocation)
+async function rememberSaveDirectory(location: SaveLocation, kind: DirectoryKind): Promise<void> {
+  await setAppState(DIR_KEYS[kind], { root: location.id, label: location.label, path: location.path } satisfies StoredSaveLocation)
+}
+
+const DEFAULT_TEMPLATE_KEY = 'jsPlayground.defaultTemplate'
+
+/** The template (a file name in the templates folder) a new tab starts with, or `null` for an empty tab —
+ * one for the whole app, like the folder itself, chosen with the star in Manage templates…. */
+export async function getDefaultTemplate(): Promise<string | null> {
+  const raw = await getAppState<unknown>(DEFAULT_TEMPLATE_KEY)
+  return typeof raw === 'string' && raw ? raw : null
+}
+
+export async function setDefaultTemplate(name: string | null): Promise<void> {
+  await setAppState(DEFAULT_TEMPLATE_KEY, name)
+}
+
+/** The default template's code, or `null` when none is set or it can't be read (the folder changed, the
+ * file was removed outside the app) — a new tab then simply starts empty. */
+export async function readDefaultTemplate(): Promise<string | null> {
+  const [name, location] = await Promise.all([getDefaultTemplate(), getSaveDirectory('templates')])
+  if (!name || !location) return null
+  try {
+    return await readSavedFile(location, name)
+  } catch {
+    return null
+  }
 }
 
 /** Lists the user folder and every picked folder — the same "allowed sources" (local half) every other
@@ -63,18 +97,18 @@ export async function listCandidateSaveDirectories(): Promise<FileRoot[]> {
 
 /** Remembers a browsed-to location (a root plus whatever path within it was chosen) as the save location
  * from now on. */
-export async function chooseSaveDirectory(location: SaveLocation): Promise<void> {
-  await rememberSaveDirectory(location)
+export async function chooseSaveDirectory(location: SaveLocation, kind: DirectoryKind = 'scripts'): Promise<void> {
+  await rememberSaveDirectory(location, kind)
 }
 
 /** Opens the native folder picker and remembers the *picked folder itself* as the save location (its own
  * top level, `path: ''`) — the other way in, for "none of my existing roots are the right place; here's a
  * brand new folder entirely." */
-export async function pickNewSaveDirectory(): Promise<SaveLocation | null> {
+export async function pickNewSaveDirectory(kind: DirectoryKind = 'scripts'): Promise<SaveLocation | null> {
   const picked = await pickNewRoot()
   if (!picked) return null
   const location: SaveLocation = { ...picked, path: '' }
-  await rememberSaveDirectory(location)
+  await rememberSaveDirectory(location, kind)
   return location
 }
 
@@ -108,6 +142,11 @@ export async function writeSavedFile(location: SaveLocation, name: string, conte
  * since a tab's name is its file's name. */
 export async function renameSavedFile(location: SaveLocation, from: string, to: string): Promise<void> {
   await renameRootPath(location, joinRelative(location.path, from), joinRelative(location.path, to))
+}
+
+/** Deletes a file inside the folder — what deleting a template does (Manage templates…). */
+export async function removeSavedFile(location: SaveLocation, name: string): Promise<void> {
+  await removeRootPath(location, joinRelative(location.path, name), false)
 }
 
 export async function savedFileExists(location: SaveLocation, name: string): Promise<boolean> {

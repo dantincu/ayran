@@ -23,6 +23,10 @@ interface ConsoleValueProps {
    * forever. A *preview* (`previewOf`, from `lib/consoleInspect.ts`) never needs this: it only ever names a
    * child's own one-line label, one level deep, so it can't recurse into a cycle in the first place. */
   ancestors?: ReadonlySet<object>
+  /** How many levels of an object/array (or a function with properties of its own) start already expanded:
+   * `0` (the default) starts collapsed, `1` opens this value's own members, `2` theirs too, and so on. Set by
+   * `jsPlayground.console.log([...{ value, expandTo }])` — a plain `console.log` always starts collapsed. */
+  expandTo?: number
 }
 
 const NO_ANCESTORS: ReadonlySet<object> = new Set()
@@ -39,7 +43,7 @@ const NO_ANCESTORS: ReadonlySet<object> = new Set()
  * unconditional leaf: "certain functions had some properties added to them just like for regular objects
  * [jQuery, say] — we should have a way to expand function objects too") — a plain function with nothing
  * attached to it stays exactly the simple leaf it always was, nothing pointless to click. */
-export default function ConsoleValue({ value, topLevel = false, ancestors = NO_ANCESTORS }: ConsoleValueProps) {
+export default function ConsoleValue({ value, topLevel = false, ancestors = NO_ANCESTORS, expandTo = 0 }: ConsoleValueProps) {
   const kind = kindOf(value)
 
   if ((kind === 'array' || kind === 'object' || kind === 'function') && ancestors.has(value as object)) {
@@ -75,22 +79,22 @@ export default function ConsoleValue({ value, topLevel = false, ancestors = NO_A
         return (
           <>
             <pre className="console-value-source">{functionSource(value)}</pre>
-            {hasOwnProperties && <ExpandableNode value={value} ancestors={ancestors} />}
+            {hasOwnProperties && <ExpandableNode value={value} ancestors={ancestors} expandTo={expandTo} />}
           </>
         )
       }
-      return hasOwnProperties ? <ExpandableNode value={value} ancestors={ancestors} /> : <span className="console-value tok-function">{inlineLabel(value)}</span>
+      return hasOwnProperties ? <ExpandableNode value={value} ancestors={ancestors} expandTo={expandTo} /> : <span className="console-value tok-function">{inlineLabel(value)}</span>
     }
     case 'error':
       return <pre className="console-value-source console-value-error">{inlineLabel(value)}</pre>
     case 'array':
     case 'object':
-      return <ExpandableNode value={value} ancestors={ancestors} />
+      return <ExpandableNode value={value} ancestors={ancestors} expandTo={expandTo} />
   }
 }
 
-function ExpandableNode({ value, ancestors }: { value: unknown; ancestors: ReadonlySet<object> }) {
-  const [open, setOpen] = useState(false)
+function ExpandableNode({ value, ancestors, expandTo }: { value: unknown; ancestors: ReadonlySet<object>; expandTo: number }) {
+  const [open, setOpen] = useState(expandTo > 0)
   const entries = ownEntries(value)
   // A `Set`'s own members have no real "key" of their own (the one its entries are listed under is just a
   // synthetic running index, `ownEntries`' own doing so every entry still has one to key a `<li>` by) — the
@@ -120,7 +124,7 @@ function ExpandableNode({ value, ancestors }: { value: unknown; ancestors: Reado
                   <span className="console-node-colon">: </span>
                 </>
               )}
-              <ConsoleValue value={entry.value} ancestors={new Set([...ancestors, value as object])} />
+              <ConsoleValue value={entry.value} ancestors={new Set([...ancestors, value as object])} expandTo={Math.max(0, expandTo - 1)} />
             </li>
           ))}
           {entries.length > MAX_EXPANDED_ENTRIES && <li className="console-node-entry muted">… and {entries.length - MAX_EXPANDED_ENTRIES} more</li>}
