@@ -115,7 +115,9 @@ function sanitize(raw: unknown): PlaygroundTabsState | null {
  * already-written code is silently thrown away the moment this feature ships. */
 export async function loadPlaygroundTabs(): Promise<PlaygroundTabsState> {
   const saved = sanitize(await getTabState<unknown>(TABS_KEY))
-  if (saved) return saved
+  // A tab linked to a file is named exactly like it, `.js` included — tabs saved before that rule keep their
+  // file and take its name here.
+  if (saved) return { ...saved, tabs: saved.tabs.map((t) => (t.saved ? { ...t, name: t.saved.name } : t)) }
 
   const legacyCode = await getTabState<string>(LEGACY_CODE_KEY)
   if (typeof legacyCode === 'string') {
@@ -130,7 +132,8 @@ export async function savePlaygroundTabs(state: PlaygroundTabsState): Promise<vo
   await setTabState(TABS_KEY, state)
 }
 
-/** A tab's name doubles as its saved file's own name (minus the extension) — "a tab's name should respect
+/** A tab's name doubles as its saved file's own name — a tab linked to a file is named exactly like it,
+ * `.js` included — "a tab's name should respect
  * the same rules that a file name must respect," asked for directly. Reuses the exact sanitizer Notes'
  * folder-pair titles already use (`shortNameFrom`: drops every character no platform allows a file name to
  * have, and the trailing dots/spaces Windows drops on its own) rather than a second, possibly-different set

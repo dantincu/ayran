@@ -183,6 +183,7 @@ text box in the app.
 | **Ctrl+W** | Closes the active internal tab. Asks first only if it has unsaved changes (Cancel / Close without saving / Save and close). |
 | **Ctrl+Shift+Backspace** | Discards the active internal tab's unsaved changes, reverting it to its last-saved content (only while it's both saved and dirty). |
 | **Ctrl+Tab** | Swaps to the *previous* internal tab, and swaps back on a second press â€” a 2-item history, reversed each time. |
+| **Ctrl+Shift+E** | Resets the active internal tab's code to the default template (the one starred in **Manage templates…**) — the same as the toolbar's reset button. Only the code: the tab keeps its name and its file, and shows as unsaved. With no default template set, says so in the output pane. |
 
 The tabs popup itself takes the regular list keys (Up/Down/Home/End/Page Up/Down, Enter to switch to the
 focused tab) once nothing else is open on top of it (a save-as prompt, a rename prompt, "Open from a saved

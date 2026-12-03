@@ -4,15 +4,15 @@ declare global {
     /** The typed proxy over the app's backend API — see `src/t3i/`. */
     type TauriApi = import('./t3i').T3i;
 
-    interface MyLibData extends any {
-        l: any,
-        t: any,
-        s: {
-            main: FilesSource | null;
-        }
+    interface MyLibRemoteData extends any {
+        tmp: any;
     }
 
     interface MyLibLocalData extends any {
+        tmp: any;
+        s: {
+            main: FilesSource | null;
+        };
     }
 
     interface MyLibDataIntf<TData> {
@@ -42,8 +42,8 @@ declare global {
     interface MyLibNamespace {
         jspg?: AyranJsPlayground;
         t3i: TauriApi;
-        myData: MyLibDataIntf<MyLibData>;
-        d: (callback?: ((data: MyLibData, update: () => Promise<void>) => void) | null) => MyLibData;
+        myRemoteData: MyLibDataIntf<MyLibRemoteData>;
+        rd: (callback?: ((data: MyLibRemoteData, update: () => Promise<void>) => void) | null) => MyLibRemoteData;
         myLocalData: MyLibDataIntf<MyLibLocalData>;
         ld: (callback?: ((data: MyLibLocalData, update: () => Promise<void>) => void) | null) => MyLibLocalData;
         notes: NotesApi;

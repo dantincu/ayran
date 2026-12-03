@@ -146,11 +146,17 @@ declare global {
     list(): AyranPlaygroundTabInfo[]
     getActiveId(): string | null
     /**
-     * Adds a tab and returns its id. `name` is cleaned to a valid file name (`Untitled`, `Untitled 2`… when
-     * left out or empty). With no `code`, it starts with the default template, if one is set. It becomes the
-     * active tab unless `activate` is `false`.
+     * Adds a tab and resolves with its id. `name` is cleaned to a valid file name (`Untitled`, `Untitled 2`…
+     * when left out or empty). With no `code`, it starts with the default template, if one is set (read before
+     * this resolves, and not counted as an unsaved change). It becomes the active tab unless `activate` is `false`.
      */
-    add(options?: { name?: string; code?: string; activate?: boolean }): string
+    add(options?: { name?: string; code?: string; activate?: boolean }): Promise<string>
+    /**
+     * Saves a tab: one linked to a file writes to it; any other becomes a new file in the scripts folder named
+     * after the tab, `.js` added when missing (the tab takes that name). An existing file is refused unless
+     * `overwrite`; with no scripts folder set, it throws.
+     */
+    save(id: string, options?: { overwrite?: boolean }): Promise<void>
     /** Shows that tab. Throws for an unknown id. */
     activate(id: string): void
     /** Closes that tab — asking first if it has unsaved changes, unless `force`. Its file is never deleted. */

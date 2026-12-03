@@ -1,5 +1,5 @@
 import { notes } from "./notes";
-import { myData } from "./myData";
+import { myLocalData } from "./myData";
 
 export const fetchSources = async () => {
     const srcs: MyFileSources = {
@@ -7,8 +7,7 @@ export const fetchSources = async () => {
         all: await notes.sources.list()
     };
 
-    srcs.main = myData.data.s.main ?? srcs.all.find(
-        source => source.label === "0000") ?? null;
+    srcs.main = myLocalData.data.s?.main ?? null;
 
     return srcs;
 }

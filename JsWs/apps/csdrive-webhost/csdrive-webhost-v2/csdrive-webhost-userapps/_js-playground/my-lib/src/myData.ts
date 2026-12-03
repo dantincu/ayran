@@ -5,25 +5,27 @@ export class MyLibDataImpl<TData> implements MyLibDataIntf<TData> {
 
     constructor(public readonly filePath: string) {
         this.data = {} as TData;
+        this.load = this.load.bind(this);
+        this.update = this.update.bind(this);
     }
 
     async load() {
         this.data = JSON.parse(await t3i.fs.readTextFile("user", `jspg/my-lib/${this.filePath}`)) as TData;
     }
     async update() {
-        await t3i.fs.writeFile("user", `jspg/my-lib/${this.filePath}`, JSON.stringify(this.data));
+        await t3i.fs.writeFile("user", `jspg/my-lib/${this.filePath}`, JSON.stringify(this.data, null, 2));
     }
 }
 
-export const myData = new MyLibDataImpl<MyLibData>("data.json");
+export const myRemoteData = new MyLibDataImpl<MyLibRemoteData>("remote-data.json");
 export const myLocalData = new MyLibDataImpl<MyLibLocalData>("local-data.json");
 
-export const d = (callback?: ((data: MyLibData, update: () => Promise<void>) => void) | null) => {
+export const rd = (callback?: ((data: MyLibRemoteData, update: () => Promise<void>) => void) | null) => {
     if (callback) {
-        callback(myData.data, myData.update);
+        callback(myRemoteData.data, myRemoteData.update);
     }
 
-    return myData.data;
+    return myRemoteData.data;
 };
 
 export const ld = (callback?: ((data: MyLibLocalData, update: () => Promise<void>) => void) | null) => {
@@ -34,5 +36,5 @@ export const ld = (callback?: ((data: MyLibLocalData, update: () => Promise<void
     return myLocalData.data;
 };
 
-await myData.load();
+await myRemoteData.load();
 await myLocalData.load();

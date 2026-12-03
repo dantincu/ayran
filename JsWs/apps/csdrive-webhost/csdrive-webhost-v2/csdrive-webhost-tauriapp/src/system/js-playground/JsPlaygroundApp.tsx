@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
-import { ArrowLeft, Columns3, Eraser, FileCode2, HelpCircle, LayoutGrid, Layers, List, Pencil, Play, RotateCcw, Save } from 'lucide-react'
+import { ArrowLeft, Columns3, Eraser, FileCode2, HelpCircle, LayoutGrid, Layers, List, Pencil, Play, RotateCcw, Save, Undo2 } from 'lucide-react'
 import CodeEditor from '../../components/CodeEditor'
 import type { CodeEditorHandle } from '../../components/CodeEditor'
 import ConsoleValue from '../../components/ConsoleValue'
@@ -479,6 +479,7 @@ export default function JsPlaygroundApp() {
         list: () => tabsApiRef.current.list(),
         getActiveId: () => tabsApiRef.current.getActiveId(),
         add: (options?: { name?: string; code?: string; activate?: boolean }) => tabsApiRef.current.add(options),
+        save: (id: string, options?: { overwrite?: boolean }) => tabsApiRef.current.save(id, options),
         activate: (id: string) => tabsApiRef.current.activate(id),
         close: (id: string, options?: { force?: boolean }) => tabsApiRef.current.close(id, options),
         closeMany: (ids: string[], options?: { force?: boolean }) => tabsApiRef.current.closeMany(ids, options),
@@ -700,6 +701,23 @@ export default function JsPlaygroundApp() {
       .catch(() => {})
   }, [])
 
+  // Puts the default template's code (Manage templates…, the star) back into the active tab — code only, as
+  // "Load a template…" does: the tab keeps its name and its own file, so the change shows as unsaved. With no
+  // default template set (or one that can't be read) it says so in the output pane and changes nothing.
+  const resetToDefaultTemplate = useCallback(() => {
+    const id = activeIdRef.current
+    if (!id) return
+    readDefaultTemplate()
+      .then((code) => {
+        if (code === null) {
+          pushEntry('warn', ['There is no default template to reset to — star one in Manage templates….'])
+          return
+        }
+        updateTabs((prev) => ({ ...prev, tabs: prev.tabs.map((t) => (t.id === id ? { ...t, code } : t)) }))
+      })
+      .catch(() => {})
+  }, [pushEntry])
+
   const addTab = useCallback(() => {
     const tab = makeBlankTab((tabsStateRef.current?.tabs ?? []).map((t) => t.name))
     updateTabs((prev) => ({ tabs: [...prev.tabs, tab], activeId: tab.id, previousId: prev.activeId }))
@@ -781,7 +799,7 @@ export default function JsPlaygroundApp() {
     const read = await Promise.all(missing.map(async (name) => ({ name, code: await readSavedFile(dir, name) })))
     const fresh = read.map(({ name, code }) => ({
       id: crypto.randomUUID(),
-      name: sanitizeTabName(name.replace(/\.(js|mjs|cjs)$/i, '')) || name,
+      name,
       code,
       saved: { root: dir.id, path: dir.path, name },
       savedCode: code,
@@ -809,13 +827,16 @@ export default function JsPlaygroundApp() {
     list: () =>
       (tabsStateRef.current?.tabs ?? []).map((t) => ({ id: t.id, name: t.name, active: t.id === tabsStateRef.current?.activeId, saved: !!t.saved, dirty: isTabDirty(t) })),
     getActiveId: () => tabsStateRef.current?.activeId ?? null,
-    add: (options: { name?: string; code?: string; activate?: boolean } = {}) => {
+    // Resolves once the tab exists with its code — the default template's, read first, when no `code` is
+    // given (kept as the tab's starting point, so it isn't marked unsaved) — so a script can `save` it next.
+    add: async (options: { name?: string; code?: string; activate?: boolean } = {}) => {
+      const template = typeof options.code === 'string' ? null : await readDefaultTemplate()
       const current = tabsStateRef.current
       if (!current) throw new Error('The playground is still loading.')
       const blank = makeBlankTab(current.tabs.map((t) => t.name))
       const name = (typeof options.name === 'string' && sanitizeTabName(options.name)) || blank.name
-      const code = typeof options.code === 'string' ? options.code : ''
-      const tab = { ...blank, name, code }
+      const code = typeof options.code === 'string' ? options.code : (template ?? '')
+      const tab = { ...blank, name, code, savedCode: template }
       const activate = options.activate !== false
       const apply = (prev: PlaygroundTabsState): PlaygroundTabsState => ({
         tabs: [...prev.tabs, tab],
@@ -825,8 +846,31 @@ export default function JsPlaygroundApp() {
       tabsStateRef.current = apply(current)
       if (activate) activeIdRef.current = tab.id
       updateTabs((prev) => (prev.tabs.some((t) => t.id === tab.id) ? prev : apply(prev)))
-      if (typeof options.code !== 'string') fillWithDefaultTemplate(tab.id)
       return tab.id
+    },
+    // Saves the tab as Save does: a tab linked to a file writes to it; any other tab becomes a new file in the
+    // scripts folder, named after the tab (with `.js` added when missing), and the tab takes that name. An
+    // existing file of that name is refused unless `overwrite`, and there's no folder picker here: with no
+    // scripts folder set, it throws.
+    save: async (id: string, options: { overwrite?: boolean } = {}) => {
+      const tab = tabsStateRef.current?.tabs.find((t) => t.id === id)
+      if (!tab) throw new Error(`There's no tab with the id "${id}".`)
+      if (tab.saved) {
+        await writeSavedFile(savedAsLocation(tab.saved), tab.saved.name, tab.code)
+        updateTabAfterSave(id, tab.saved.name, tab.saved, tab.code)
+        return
+      }
+      const dir = await getSaveDirectory()
+      if (!dir) throw new Error('No scripts folder is set yet — save a tab once by hand to choose it.')
+      const fileName = fileNameForTabName(sanitizeTabName(tab.name) || 'Untitled')
+      if (!options.overwrite && (await savedFileExists(dir, fileName))) {
+        throw new Error(`"${fileName}" already exists in ${locationLabel(dir)}. Pass { overwrite: true } to replace it.`)
+      }
+      await writeSavedFile(dir, fileName, tab.code)
+      const saved = { root: dir.id, path: dir.path, name: fileName }
+      const current = tabsStateRef.current
+      if (current) tabsStateRef.current = { ...current, tabs: current.tabs.map((t) => (t.id === id ? { ...t, name: fileName, saved, savedCode: tab.code } : t)) }
+      updateTabAfterSave(id, fileName, saved, tab.code)
     },
     activate: (id: string) => {
       if (!tabsStateRef.current?.tabs.some((t) => t.id === id)) throw new Error(`There's no tab with the id "${id}".`)
@@ -872,7 +916,7 @@ export default function JsPlaygroundApp() {
     if (!tab) return false
     if (tab.saved) {
       await writeSavedFile(savedAsLocation(tab.saved), tab.saved.name, tab.code)
-      updateTabAfterSave(id, tab.name, tab.saved, tab.code)
+      updateTabAfterSave(id, tab.saved.name, tab.saved, tab.code)
       return true
     }
     const dir = await getSaveDirectory()
@@ -922,11 +966,14 @@ export default function JsPlaygroundApp() {
       } else if (!e.shiftKey && !e.altKey && e.key === 'Tab') {
         e.preventDefault()
         toggleToPreviousTab()
+      } else if (e.shiftKey && !e.altKey && e.code === 'KeyE') {
+        e.preventDefault()
+        resetToDefaultTemplate()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [requestCloseTab, discardTab, toggleToPreviousTab])
+  }, [requestCloseTab, discardTab, toggleToPreviousTab, resetToDefaultTemplate])
 
   function openProfileEditor(profile: JsPlaygroundProfile) {
     setProfilesModalOpen(false)
@@ -1089,6 +1136,7 @@ export default function JsPlaygroundApp() {
         </span>
         <IconButton icon={Pencil} label={`Rename "${activeTab.name}"${activeTab.saved ? ' and its saved file' : ''}`} onClick={() => setRenamingTabId(activeTab.id)} />
         <IconButton icon={Save} label={`Save "${activeTab.name}" (Ctrl+S)`} onClick={() => saveTab(activeTab.id).catch(() => {})} disabled={!activeDirty} />
+        <IconButton icon={Undo2} label="Reset this tab's code to the default template (Ctrl+Shift+E)" onClick={resetToDefaultTemplate} />
         <IconButton icon={List} label="Tabs… (Ctrl+T)" onClick={() => setTabsModalOpen(true)} />
         <IconButton icon={Layers} label="Manage profiles…" onClick={() => setProfilesModalOpen(true)} />
         <IconButton icon={FileCode2} label="Manage templates…" onClick={() => setTemplatesModalOpen(true)} />
@@ -1234,7 +1282,7 @@ export default function JsPlaygroundApp() {
                 saved = { ...saved, name: fileName }
               }
             }
-            updateTabs((prev) => ({ ...prev, tabs: prev.tabs.map((t) => (t.id === id ? { ...t, name: sanitized, saved } : t)) }))
+            updateTabs((prev) => ({ ...prev, tabs: prev.tabs.map((t) => (t.id === id ? { ...t, name: saved ? saved.name : sanitized, saved } : t)) }))
             setRenamingTabId(null)
           }}
           onClose={() => setRenamingTabId(null)}
@@ -1262,7 +1310,7 @@ export default function JsPlaygroundApp() {
               if (!(await confirm(`"${fileName}" already exists in ${locationLabel(dir)}. Replace it?`))) return
             }
             await writeSavedFile(dir, fileName, tab.code)
-            updateTabAfterSave(id, sanitized, { root: dir.id, path: dir.path, name: fileName }, tab.code)
+            updateTabAfterSave(id, fileName, { root: dir.id, path: dir.path, name: fileName }, tab.code)
             setSavePrompt(null)
             if (closeAfter) doCloseTab(id)
           }}
@@ -1277,7 +1325,7 @@ export default function JsPlaygroundApp() {
               ...prev,
               tabs: prev.tabs.map((t) =>
                 t.id === id
-                  ? { ...t, name: sanitizeTabName(name.replace(/\.(js|mjs|cjs)$/i, '')) || name, code: content, saved: { root: root.id, path: root.path, name }, savedCode: content }
+                  ? { ...t, name, code: content, saved: { root: root.id, path: root.path, name }, savedCode: content }
                   : t,
               ),
             }))
@@ -1376,7 +1424,8 @@ export default function JsPlaygroundApp() {
             </li>
             <li>
               <code>{ayranName}.jsPlayground.tabs</code> — the playground's own tabs: <code>list()</code>, <code>getActiveId()</code>,{' '}
-              <code>{'add({ name, code, activate })'}</code> (returns the new tab's id; with no <code>code</code> it starts with the default template),{' '}
+              <code>{'add({ name, code, activate })'}</code> (resolves with the new tab's id; with no <code>code</code> it starts with the default template),{' '}
+              <code>{'save(id, { overwrite })'}</code> (a new file in the scripts folder named after the tab, <code>.js</code> added),{' '}
               <code>activate(id)</code>, <code>{'close(id, { force })'}</code> and <code>{'closeMany(ids, { force })'}</code> (ask first about unsaved
               changes unless <code>force</code>; files are kept), and <code>openAllSaved()</code> (opens every file of the scripts folder not already open;
               resolves with how many).
@@ -1434,7 +1483,7 @@ export default function JsPlaygroundApp() {
             once — switching never loses anything. Only *which* tab is active at the moment any of the API above is called decides what it reaches.{' '}
             <strong>Ctrl+W</strong> closes the active tab (asking first if it has unsaved changes); <strong>Ctrl+Shift+Backspace</strong> discards the active
             tab's changes back to its last saved version (only when it has one); <strong>Ctrl+Tab</strong> swaps to whichever tab was active just before this
-            one. Saving a tab for the first time asks for a name and a folder (remembered from then on for every tab); "Open from a saved file…" loads one
+            one. <strong>Ctrl+Shift+E</strong> (or the toolbar's reset button) puts the default template's code back into the active tab. Saving a tab for the first time asks for a name and a folder (remembered from then on for every tab); "Open from a saved file…" loads one
             of those files into a tab, in place. A tab's own code, name and saved-file link, and the panel layout, are all saved **per window-tab** — a
             different tab of this same window (the admin's own "new tab"/"clone tab") has its own, independent set of playground tabs; the library of saved
             profiles itself (Manage profiles…), and the one remembered save folder, are shared by every window-tab.

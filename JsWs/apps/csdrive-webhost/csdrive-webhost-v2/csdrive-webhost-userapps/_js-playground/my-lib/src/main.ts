@@ -1,5 +1,5 @@
 import { t3i } from './t3i';
-import { myData, myLocalData, d, ld } from "./myData";
+import { myRemoteData, myLocalData, ld, rd } from "./myData";
 import { notes, n } from "./notes";
 import { fetchSources } from "./sources";
 
@@ -10,8 +10,8 @@ const ayran = (window as any)[globalAyranPropName] as AyranNamespace | undefined
 const $a: MyLibNamespace = {
     jspg: ayran?.jsPlayground,
     t3i,
-    myData,
-    d,
+    myRemoteData: myRemoteData,
+    rd,
     myLocalData,
     ld,
     notes,
