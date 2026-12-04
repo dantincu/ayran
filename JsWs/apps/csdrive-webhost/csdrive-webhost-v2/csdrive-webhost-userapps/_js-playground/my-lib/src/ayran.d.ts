@@ -93,6 +93,9 @@ declare global {
     getAutoFit(): boolean
     /** Text pasted into the panel; returns an unsubscribe function. */
     onPaste(handler: (text: string) => void): () => void
+    /** The title in the terminal's header ("Terminal" until set); kept with the tab. */
+    setTitle(title: string): void
+    getTitle(): string
   }
 
   /** The fourth panel: a plain DOM node of your own, kept for as long as its tab exists. */

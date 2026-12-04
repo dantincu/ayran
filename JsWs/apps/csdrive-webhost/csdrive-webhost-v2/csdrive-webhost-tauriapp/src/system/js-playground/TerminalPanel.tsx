@@ -1,5 +1,6 @@
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
-import { WrapText } from 'lucide-react'
+import { MoreHorizontal, WrapText } from 'lucide-react'
+import ContextMenu from '../../components/ContextMenu'
 import type { ClipboardEvent as ReactClipboardEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
 
 /** Every key this panel ever hands the running JS code — raw, no interpretation of its own: the panel "does
@@ -76,6 +77,9 @@ export interface TerminalHandle {
   /** Registers a handler for text pasted into the panel (Ctrl+V, Shift+Insert). With none registered, pasted text is
    * typed at the caret — but only while no `onKeyDown` handler is registered either. Returns an unsubscribe function. */
   onPaste(handler: (text: string) => void): () => void
+  /** The text in the terminal's header ("Terminal" until set; an empty string shows none). Kept with the tab. */
+  setTitle(title: string): void
+  getTitle(): string
 }
 
 /** A terminal's contents as saved with its tab: the size, every cell that isn't a blank default one (`[index, ch, fg?, bg?]`,
@@ -90,6 +94,8 @@ export interface TerminalSnapshot {
   wrapLines?: boolean
   /** Absent in a snapshot saved before this existed: on. */
   autoFit?: boolean
+  /** The header's title; absent: the default one. */
+  title?: string
 }
 
 /** A snapshot read back from storage — anything that isn't one is ignored (the terminal starts blank). */
@@ -98,7 +104,7 @@ export function asTerminalSnapshot(value: unknown): TerminalSnapshot | null {
   const v = value as Partial<TerminalSnapshot>
   if (typeof v.cols !== 'number' || typeof v.rows !== 'number' || !Array.isArray(v.cells)) return null
   const caret = v.caret && typeof v.caret.row === 'number' && typeof v.caret.col === 'number' ? { row: v.caret.row, col: v.caret.col } : null
-  return { cols: v.cols, rows: v.rows, cells: v.cells.filter((c) => Array.isArray(c) && typeof c[0] === 'number' && typeof c[1] === 'string'), caret, caretVisible: v.caretVisible !== false, wrapLines: v.wrapLines !== false, autoFit: v.autoFit !== false }
+  return { cols: v.cols, rows: v.rows, cells: v.cells.filter((c) => Array.isArray(c) && typeof c[0] === 'number' && typeof c[1] === 'string'), caret, caretVisible: v.caretVisible !== false, wrapLines: v.wrapLines !== false, autoFit: v.autoFit !== false, ...(typeof v.title === 'string' ? { title: v.title } : {}) }
 }
 
 interface Cell {
@@ -114,6 +120,7 @@ interface Selection {
   endCol: number
 }
 
+const DEFAULT_TITLE = 'Terminal'
 const DEFAULT_COLS = 80
 const DEFAULT_ROWS = 16
 /** A generous ceiling, not a real limit anyone is expected to reach — just enough to stop `resize(1e9, 1e9)`
@@ -207,6 +214,9 @@ const TerminalPanel = forwardRef<TerminalHandle, TerminalPanelProps>(function Te
   const [selection, setSelectionState] = useState<Selection | null>(null)
   const [wrapLines, setWrapLinesState] = useState(initial?.wrapLines !== false)
   const [autoFit, setAutoFitState] = useState(initial?.autoFit !== false)
+  const [title, setTitleState] = useState(initial?.title ?? DEFAULT_TITLE)
+  /** Where the header's menu is open (the menu button's corner), or null. */
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null)
   /** How many columns the panel shows — what a wrapping row is drawn up to when its cells past that are all blank. */
   const [fitCols, setFitCols] = useState(0)
 
@@ -218,6 +228,8 @@ const TerminalPanel = forwardRef<TerminalHandle, TerminalPanelProps>(function Te
   const wrapLinesRef = useRef(wrapLines)
   const autoFitRef = useRef(autoFit)
   const selectionRef = useRef(selection)
+  const titleRef = useRef(title)
+  titleRef.current = title
   wrapLinesRef.current = wrapLines
   autoFitRef.current = autoFit
   colsRef.current = cols
@@ -237,7 +249,7 @@ const TerminalPanel = forwardRef<TerminalHandle, TerminalPanelProps>(function Te
       return
     }
     onChangeRef.current?.()
-  }, [grid, cols, rows, caret, caretVisible, wrapLines, autoFit])
+  }, [grid, cols, rows, caret, caretVisible, wrapLines, autoFit, title])
 
   const containerRef = useRef<HTMLDivElement | null>(null)
   const measureRef = useRef<HTMLSpanElement | null>(null)
@@ -443,6 +455,7 @@ const TerminalPanel = forwardRef<TerminalHandle, TerminalPanelProps>(function Te
       caretVisible: caretVisibleRef.current,
       wrapLines: wrapLinesRef.current,
       autoFit: autoFitRef.current,
+      ...(titleRef.current !== DEFAULT_TITLE ? { title: titleRef.current } : {}),
     }
   }, [])
 
@@ -450,6 +463,8 @@ const TerminalPanel = forwardRef<TerminalHandle, TerminalPanelProps>(function Te
   const getWrapLines = useCallback(() => wrapLinesRef.current, [])
   const setAutoFit = useCallback((on: boolean) => setAutoFitState(!!on), [])
   const getAutoFit = useCallback(() => autoFitRef.current, [])
+  const setTitle = useCallback((t: string) => setTitleState(String(t ?? '')), [])
+  const getTitle = useCallback(() => titleRef.current, [])
 
   // Keeps the caret in view: up and down always; sideways only when rows don't wrap (wrapped rows never stick out).
   useLayoutEffect(() => {
@@ -496,8 +511,10 @@ const TerminalPanel = forwardRef<TerminalHandle, TerminalPanelProps>(function Te
       setAutoFit,
       getAutoFit,
       onPaste: onPasteApi,
+      setTitle,
+      getTitle,
     }),
-    [resize, setCell, getCell, clear, setCaret, showCaret, setSelection, clearSelection, getSize, focus, onKeyDownApi, getDefaultColors, getText, setText, getCaret, getSnapshot, setWrapLines, getWrapLines, setAutoFit, getAutoFit, onPasteApi],
+    [resize, setCell, getCell, clear, setCaret, showCaret, setSelection, clearSelection, getSize, focus, onKeyDownApi, getDefaultColors, getText, setText, getCaret, getSnapshot, setWrapLines, getWrapLines, setAutoFit, getAutoFit, onPasteApi, setTitle, getTitle],
   )
 
   // ---- The built-in editing, used only while no `onKeyDown` handler is registered ----
@@ -887,19 +904,47 @@ const TerminalPanel = forwardRef<TerminalHandle, TerminalPanelProps>(function Te
   return (
     <div className="js-playground-term-wrap">
       <div className="js-playground-term-header">
-        <span className="js-playground-term-title">Terminal</span>
+        <span className="js-playground-term-title" title={title}>
+          {title}
+        </span>
         <button
           type="button"
-          className={`js-playground-term-wrap-toggle${wrapLines ? ' active' : ''}`}
-          aria-pressed={wrapLines}
-          title={wrapLines ? 'Long lines wrap — press to keep them on one line and scroll sideways' : "Long lines don't wrap — press to wrap them"}
-          aria-label="Wrap long lines"
+          className="js-playground-term-menu-button"
+          title="Terminal options"
+          aria-label="Terminal options"
+          aria-haspopup="menu"
+          aria-expanded={menuAt !== null}
+          // Pressing it leaves the focus in the terminal; the menu takes it while open and gives it back when closed.
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => setWrapLinesState((w) => !w)}
+          onClick={(e) => {
+            if (menuAt) {
+              setMenuAt(null)
+              return
+            }
+            const box = e.currentTarget.getBoundingClientRect()
+            setMenuAt({ x: box.right, y: box.bottom })
+          }}
         >
-          <WrapText size={14} aria-hidden="true" />
+          <MoreHorizontal size={14} aria-hidden="true" />
         </button>
       </div>
+      {menuAt && (
+        <ContextMenu
+          x={menuAt.x}
+          y={menuAt.y}
+          onClose={() => {
+            setMenuAt(null)
+            containerRef.current?.focus()
+          }}
+          items={[
+            {
+              label: wrapLines ? "Don't wrap long lines (scroll sideways)" : 'Wrap long lines',
+              icon: WrapText,
+              onSelect: () => setWrapLinesState((w) => !w),
+            },
+          ]}
+        />
+      )}
       <div
         ref={containerRef}
         className={`js-playground-term${wrapLines ? ' js-playground-term-wrapping' : ''}`}
