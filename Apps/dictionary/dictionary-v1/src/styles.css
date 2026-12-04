@@ -440,6 +440,16 @@ input:focus {
   padding-left: 20px;
 }
 
+/* ── Filen status (in the header) ── */
+
+.header-spinner {
+  margin: 0 13px;
+}
+
+.warning-icon {
+  color: var(--warning-text);
+}
+
 /* ── Dialogs ── */
 
 .dialog-backdrop {

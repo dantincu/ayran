@@ -19,7 +19,8 @@
 //! `[language].json` never makes a conflict copy: on a conflict, this device's version wins.
 //!
 //! **Per language** (a folder pair, matched by index):
-//! - a language deleted in the app leaves a tombstone; the next full sync moves it to Filen's trash;
+//! - a language deleted in the app leaves a tombstone; the next sync of its index (the automatic one
+//!   right after deleting it, or a full one) moves it to Filen's trash;
 //! - a language that was synced before and is gone from Filen is deleted here too, unless it changed
 //!   here since (then it is uploaded again);
 //! - a language missing here (or deleted outside the app) is downloaded;
@@ -100,6 +101,12 @@ pub struct Report {
     pub deleted_in_filen: u32,
     pub conflicts: Vec<String>,
     pub errors: Vec<String>,
+    /// Languages moved to another index (two devices had made different ones with the same index).
+    #[serde(skip)]
+    pub moved: u32,
+    /// The languages that couldn't be synced (their errors are in `errors`).
+    #[serde(skip)]
+    pub failed: Vec<u32>,
 }
 
 pub struct Ctx<'a, R: Remote> {
@@ -170,9 +177,15 @@ pub async fn sync<R: Remote>(ctx: &Ctx<'_, R>, lock: &tokio::sync::Mutex<()>, on
     while let Some(index) = queue.pop_front() {
         let _guard = lock.lock().await;
         match sync_language(ctx, &remote_root, &mut remote_langs, index, &mut reserved, &mut report).await {
-            Ok(Some(moved_to)) => queue.push_back(moved_to),
+            Ok(Some(moved_to)) => {
+                report.moved += 1;
+                queue.push_back(moved_to);
+            }
             Ok(None) => {}
-            Err(e) => report.errors.push(format!("Language {}: {e}", short_name(index))),
+            Err(e) => {
+                report.errors.push(format!("Language {}: {e}", short_name(index)));
+                report.failed.push(index);
+            }
         }
     }
     (ctx.progress)("Done.".to_string());
@@ -379,7 +392,17 @@ async fn sync_language<R: Remote>(
     }
     drop(outcomes);
 
-    // ── The full folders ──
+    ensure_full_folder(ctx, remote_root, &pair, index).await?;
+
+    report.languages += 1;
+    Ok(moved)
+}
+
+/// The language's full folder in Filen (`NNN-<name>`): named as here (or, if it has no name here yet,
+/// as in Filen), with its `.keep`, and only one of it.
+async fn ensure_full_folder<R: Remote>(ctx: &Ctx<'_, R>, remote_root: &str, pair: &RemotePair, index: u32) -> Result<(), String> {
+    let root = &ctx.root;
+    let short = short_name(index);
     dictionary::refresh_language_marker(root, index)?;
     let local_part = folder_pairs::list(root)?.into_iter().find(|p| p.index == index).and_then(|p| p.part);
     let part = match local_part {
@@ -418,8 +441,7 @@ async fn sync_language<R: Remote>(
         }
     }
 
-    report.languages += 1;
-    Ok(moved)
+    Ok(())
 }
 
 #[derive(Debug, PartialEq)]
@@ -577,6 +599,9 @@ fn conflict_name(name: &str, taken: &HashSet<String>) -> String {
         .find(|candidate| !taken.contains(&candidate.to_lowercase()))
         .unwrap()
 }
+
+mod mirror;
+pub use mirror::{mirror, Change};
 
 #[cfg(test)]
 mod tests;

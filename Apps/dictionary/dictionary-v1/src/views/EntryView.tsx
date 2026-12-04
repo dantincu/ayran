@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, errorText, type Entry } from '../api.ts'
 import { go } from '../router.ts'
+import { useDataVersion } from '../syncStatus.ts'
 import { isConflictCopy } from '../text.ts'
 import { draftKey, getDraft } from '../drafts.ts'
 import Header from '../components/Header.tsx'
@@ -10,10 +11,17 @@ import MarkdownView from '../components/MarkdownView.tsx'
 export default function EntryView({ index, file }: { index: number; file: string }) {
   const [entry, setEntry] = useState<Entry | null>(null)
   const [error, setError] = useState('')
+  const dataVersion = useDataVersion()
 
   useEffect(() => {
-    api.readEntry(index, file).then(setEntry).catch((e) => setError(errorText(e)))
-  }, [index, file])
+    api
+      .readEntry(index, file)
+      .then((e) => {
+        setEntry(e)
+        setError('')
+      })
+      .catch((e) => setError(errorText(e)))
+  }, [index, file, dataVersion])
 
   const edit = () => go({ name: 'edit', index, file, word: '' })
   const hasDraft = !!getDraft(draftKey(index, file))

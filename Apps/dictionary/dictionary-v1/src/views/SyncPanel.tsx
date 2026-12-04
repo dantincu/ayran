@@ -73,7 +73,7 @@ export default function SyncPanel({ languages, connected, onClose, onSynced }: {
             </>
           )}
           <p className="muted small">
-            Deleting a language in the app reaches Filen with the next “Sync everything”.
+            Every change you make here is made in Filen too, right away. Sync to bring in what changed on your other devices.
           </p>
         </>
       )}

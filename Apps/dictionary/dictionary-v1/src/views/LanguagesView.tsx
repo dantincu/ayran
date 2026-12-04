@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, errorText, type Language, type SettingsInfo } from '../api.ts'
 import { go } from '../router.ts'
+import { useDataVersion } from '../syncStatus.ts'
 import Header from '../components/Header.tsx'
 import ConfirmDialog from '../components/ConfirmDialog.tsx'
 import SyncPanel from './SyncPanel.tsx'
@@ -12,6 +13,7 @@ export default function LanguagesView() {
   const [error, setError] = useState('')
   const [editing, setEditing] = useState<Language | 'new' | null>(null)
   const [syncOpen, setSyncOpen] = useState(false)
+  const dataVersion = useDataVersion()
 
   const load = useCallback(async () => {
     try {
@@ -24,7 +26,7 @@ export default function LanguagesView() {
     }
   }, [])
 
-  useEffect(() => void load(), [load])
+  useEffect(() => void load(), [load, dataVersion])
 
   return (
     <div className="screen">
@@ -158,8 +160,8 @@ function LanguageForm({ language, onDone }: { language: Language | null; onDone:
           onCancel={() => setConfirmDelete(false)}
         >
           <p>
-            Its {language.entryCount} {language.entryCount === 1 ? 'entry is' : 'entries are'} deleted from this device. The next
-            “Sync everything” moves it to Filen's trash too (from where it can be restored) and removes it from your other devices.
+            Its {language.entryCount} {language.entryCount === 1 ? 'entry is' : 'entries are'} deleted from this device, and the language
+            goes to Filen's trash (from where it can be restored). Your other devices remove it at their next sync.
           </p>
         </ConfirmDialog>
       )}

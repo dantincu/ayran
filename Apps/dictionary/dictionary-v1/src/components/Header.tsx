@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
 import { back } from '../router.ts'
+import SyncIndicator from './SyncIndicator.tsx'
 
-/** The bar at the top of every screen: back (except on the home screen), a title, actions. */
+/** The bar at the top of every screen: back (except on the home screen), a title, how Filen is doing, actions. */
 export default function Header({ title, subtitle, showBack = true, children }: {
   title: string
   subtitle?: string
@@ -19,7 +20,10 @@ export default function Header({ title, subtitle, showBack = true, children }: {
         <h1>{title}</h1>
         {subtitle && <div className="header-subtitle">{subtitle}</div>}
       </div>
-      <div className="header-actions">{children}</div>
+      <div className="header-actions">
+        <SyncIndicator />
+        {children}
+      </div>
     </header>
   )
 }

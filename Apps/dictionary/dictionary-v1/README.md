@@ -48,15 +48,28 @@ editor with the back button doesn't lose them.
 
 ## Sync
 
-`src-tauri/src/sync.rs` has the full rules. In short, each file is compared three ways: here, in
+**Each change is made in Filen too, right away** (`src-tauri/src/sync/mirror.rs`), as the matching
+operation on what it touched: saving an entry uploads its file (and trashes the old one, for a renamed
+word), deleting an entry trashes its file, adding a language creates its folders, renaming one renames
+its folder, deleting one moves it to Filen's trash. This runs in the background, one change at a time
+in the order they were made, so saving never waits for the network. A spinner in the header shows it,
+and a ⚠ shows a failure (with "Retry") or conflict copies.
+
+Before overwriting or trashing a file in Filen, it checks that no other device changed it since the
+last sync. If one did, both versions are kept, as below. If Filen can't be reached, nothing is lost:
+the next sync finds what's missing. Only a change in a language that isn't in Filen yet uploads that
+whole language.
+
+**Sync** (the ⇅ button) brings in what changed on your other devices: everything, or the languages
+you tick. `src-tauri/src/sync.rs` has the full rules. In short, each file is compared three ways: here, in
 Filen, and as it was at the last sync. A file changed on one side is copied to the other. A file
 deleted on one side, and unchanged on the other, is deleted there too (Filen deletions go to Filen's
 trash). If the same entry was changed on both sides, both versions are kept: the other device's
 version becomes a second entry, `<name> (conflict <date>).md`, marked "conflict copy" in the list.
 
 Languages:
-- Deleting a language in the app reaches Filen with the next **Sync everything**, and the other
-  devices then delete it too. A device that changed it in the meantime keeps it and uploads it again.
+- Deleting a language in the app moves it to Filen's trash (or, if Filen can't be reached then, the
+  next **Sync everything** does), and the other devices delete it at their next sync. A device that changed it in the meantime keeps it and uploads it again.
 - Two different languages created with the same index on two devices before syncing are both kept.
   This device's one moves to a free index.
 - If a whole Filen folder is empty or missing, it is never taken as "delete everything here". The

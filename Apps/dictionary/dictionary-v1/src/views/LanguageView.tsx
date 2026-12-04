@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, errorText, type EntrySummary, type Language } from '../api.ts'
 import { go, replace } from '../router.ts'
+import { useDataVersion } from '../syncStatus.ts'
 import { collator, isConflictCopy, normalize } from '../text.ts'
 import { draftKey, getDraft } from '../drafts.ts'
 import Header from '../components/Header.tsx'
@@ -15,6 +16,7 @@ export default function LanguageView({ index, query }: { index: number; query: s
   const [error, setError] = useState('')
   const [inDescriptions, setInDescriptions] = useState(false)
   const [descriptionMatches, setDescriptionMatches] = useState<Set<string>>(new Set())
+  const dataVersion = useDataVersion()
 
   useEffect(() => {
     Promise.all([api.listLanguages(), api.listEntries(index)])
@@ -23,7 +25,7 @@ export default function LanguageView({ index, query }: { index: number; query: s
         setEntries(list)
       })
       .catch((e) => setError(errorText(e)))
-  }, [index])
+  }, [index, dataVersion])
 
   // Searching descriptions is the backend's (its index has them); a short pause lets typing finish first.
   useEffect(() => {

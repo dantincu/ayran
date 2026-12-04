@@ -40,6 +40,16 @@ export interface SyncReport {
   errors: string[]
 }
 
+/** How the last Filen operation went: a change done in Filen as it's made, or a sync. */
+export interface SyncStatus {
+  state: 'syncing' | 'synced' | 'failed'
+  message: string | null
+  /** Entries changed on two devices, kept twice. */
+  conflicts: string[]
+  /** The data folder changed, so screens should reload. */
+  changedHere: boolean
+}
+
 export const api = {
   getSettings: () => invoke<SettingsInfo>('get_settings'),
   pickDataFolder: () => invoke<string | null>('pick_data_folder'),
@@ -65,6 +75,8 @@ export const api = {
   sync: (indexes: number[] | null) => invoke<SyncReport>('sync', { indexes }),
   onSyncProgress: (handler: (message: string) => void): Promise<UnlistenFn> =>
     listen<string>('sync-progress', (event) => handler(event.payload)),
+  onSyncStatus: (handler: (status: SyncStatus) => void): Promise<UnlistenFn> =>
+    listen<SyncStatus>('sync-status', (event) => handler(event.payload)),
 }
 
 /** A Rust error (always a string) or anything else, as text to show. */

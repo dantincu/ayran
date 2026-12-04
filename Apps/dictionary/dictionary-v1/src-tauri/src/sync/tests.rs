@@ -165,6 +165,30 @@ impl Device {
         self.sync_only(remote, None)
     }
 
+    /// Does one change made here in Filen too (as the app does right after making it).
+    fn mirror(&self, remote: &MemoryRemote, change: Change) -> Report {
+        let progress = |_: String| {};
+        let ctx = Ctx { remote, db: &self.db, root: self.root.clone(), scope: "scope".to_string(), progress: &progress };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let report = rt.block_on(mirror(&ctx, &self.lock, &change)).unwrap();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        report
+    }
+
+    fn entries(index: u32, files: &[&str]) -> Change {
+        Change::Entries { index, files: files.iter().map(|f| f.to_string()).collect() }
+    }
+
+    /// Nothing left to sync: a full sync finds no difference.
+    fn assert_in_step(&self, remote: &MemoryRemote) {
+        let report = self.sync(remote);
+        assert_eq!(
+            (report.uploaded, report.downloaded, report.deleted_here, report.deleted_in_filen, report.conflicts.len()),
+            (0, 0, 0, 0, 0),
+            "a full sync after mirroring has nothing to do"
+        );
+    }
+
     fn language(&self, name: &str) -> u32 {
         dictionary::create_language(&self.root, name, "").unwrap()
     }
@@ -476,4 +500,115 @@ fn conflict_copies_get_unique_names() {
     let second = conflict_name("hello.md", &taken);
     assert!(second.ends_with(" ~2.md"), "{second}");
     assert!(conflict_name(&format!("{}.md", "x".repeat(100)), &HashSet::new()).chars().count() <= names::MAX_PART + 3);
+}
+
+// ── Each change done in Filen as it's made (`mirror`) ─────────────────────────
+
+#[test]
+fn each_language_change_is_done_in_filen() {
+    let remote = MemoryRemote::default();
+    let a = Device::new("m1");
+    let en = a.language("English");
+    let report = a.mirror(&remote, Change::Language { index: en });
+    assert_eq!(report.uploaded, 1);
+    assert_eq!(remote.dirs(), ["001", "001-English"].map(String::from).into());
+    assert!(remote.files().contains_key("001/[language].json"));
+    assert_eq!(remote.files()["001-English/.keep"], "-");
+    a.assert_in_step(&remote);
+
+    dictionary::update_language(&a.root, en, "British English", "en-GB").unwrap();
+    a.mirror(&remote, Change::Language { index: en });
+    assert_eq!(remote.dirs(), ["001", "001-British English"].map(String::from).into());
+    assert!(remote.files()["001/[language].json"].contains("en-GB"));
+    a.assert_in_step(&remote);
+
+    let guid = dictionary::language_guid(&dictionary::short_folder(&a.root, en)).unwrap();
+    a.delete_language(en);
+    let report = a.mirror(&remote, Change::LanguageDeleted { index: en, guid: guid.clone() });
+    assert_eq!(report.deleted_in_filen, 1);
+    assert!(remote.dirs().is_empty());
+    assert!(!cache::is_tombstoned(&a.db.lock().unwrap(), &a.root.to_string_lossy(), &guid).unwrap());
+}
+
+#[test]
+fn each_entry_change_touches_only_that_entry_in_filen() {
+    let remote = MemoryRemote::default();
+    let a = Device::new("m2");
+    let en = a.language("English");
+    a.save(en, None, "untouched", "stays as it is");
+    a.sync(&remote);
+    let untouched_id = remote.nodes.lock().unwrap().iter().find(|(_, n)| n.name == "untouched.md").map(|(id, _)| id.clone()).unwrap();
+
+    let hello = a.save(en, None, "hello", "v1");
+    let report = a.mirror(&remote, Device::entries(en, &[&hello]));
+    assert_eq!((report.uploaded, report.deleted_in_filen), (1, 0));
+    assert_eq!(remote.files()["001/hello.md"], "# hello\n\nv1\n");
+
+    // A renamed word: the new file is uploaded, the old one trashed.
+    let renamed = a.save(en, Some(&hello), "hi", "v2");
+    let report = a.mirror(&remote, Device::entries(en, &[&renamed, &hello]));
+    assert_eq!((report.uploaded, report.deleted_in_filen), (1, 1));
+    assert!(remote.files().contains_key("001/hi.md") && !remote.files().contains_key("001/hello.md"));
+
+    a.delete(en, &renamed);
+    let report = a.mirror(&remote, Device::entries(en, &[&renamed]));
+    assert_eq!(report.deleted_in_filen, 1);
+    assert!(!remote.files().contains_key("001/hi.md"));
+
+    assert!(remote.nodes.lock().unwrap().contains_key(&untouched_id), "the other entry's file was never replaced");
+    a.assert_in_step(&remote);
+}
+
+#[test]
+fn a_change_never_overwrites_an_edit_made_on_another_device() {
+    let remote = MemoryRemote::default();
+    let (a, b) = (Device::new("m3a"), Device::new("m3b"));
+    let en = a.language("English");
+    a.save(en, None, "hello", "original");
+    a.sync(&remote);
+    b.sync(&remote);
+
+    b.save(en, Some("hello.md"), "hello", "edited on b");
+    b.mirror(&remote, Device::entries(en, &["hello.md"]));
+    a.save(en, Some("hello.md"), "hello", "edited on a");
+    let report = a.mirror(&remote, Device::entries(en, &["hello.md"]));
+    assert_eq!(report.conflicts, ["hello"]);
+    let files = a.files();
+    assert_eq!(files["001/hello.md"], "# hello\n\nedited on a\n");
+    let copy = files.keys().find(|k| k.contains("(conflict ")).expect("a conflict copy");
+    assert_eq!(files[copy], "# hello\n\nedited on b\n");
+    assert_eq!(remote.files(), a.files(), "Filen has both versions too");
+
+    // Deleting an entry another device has changed meanwhile brings that version back instead.
+    b.save(en, Some("hello.md"), "hello", "edited on b again");
+    b.sync(&remote);
+    a.delete(en, "hello.md");
+    let report = a.mirror(&remote, Device::entries(en, &["hello.md"]));
+    assert_eq!((report.deleted_in_filen, report.downloaded), (0, 1));
+    assert_eq!(a.files()["001/hello.md"], "# hello\n\nedited on b again\n");
+}
+
+#[test]
+fn a_change_in_a_language_not_in_filen_yet_uploads_all_of_it() {
+    let remote = MemoryRemote::default();
+    let a = Device::new("m4");
+    let en = a.language("English");
+    a.save(en, None, "one", "1");
+    let two = a.save(en, None, "two", "2");
+    let report = a.mirror(&remote, Device::entries(en, &[&two]));
+    assert_eq!(report.uploaded, 3, "the language file and both entries");
+    a.assert_in_step(&remote);
+}
+
+#[test]
+fn a_new_language_where_filen_has_another_one_is_moved_as_in_a_sync() {
+    let remote = MemoryRemote::default();
+    let (a, b) = (Device::new("m5a"), Device::new("m5b"));
+    let en = a.language("English");
+    a.mirror(&remote, Change::Language { index: en });
+    let de = b.language("Deutsch");
+    assert_eq!(de, en);
+    let report = b.mirror(&remote, Change::Language { index: de });
+    assert_eq!(report.moved, 1);
+    assert_eq!(remote.dirs(), ["001", "001-English", "002", "002-Deutsch"].map(String::from).into());
 }

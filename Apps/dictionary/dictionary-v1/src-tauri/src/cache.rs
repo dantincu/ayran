@@ -5,7 +5,7 @@
 //!   in step with the files by their modification time and size.
 //! - `sync_state`: for every file synced, its content hash and Filen file id at the last sync (the
 //!   "base" of the three-way comparison in `sync.rs`).
-//! - `language_tombstones`: languages deleted in the app, so the next full sync deletes them in Filen too.
+//! - `language_tombstones`: languages deleted in the app, so the sync deletes them in Filen too.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -224,4 +224,5 @@ mod tests {
         remove_tombstone(&c, "/d", "g1").unwrap();
         assert!(!is_tombstoned(&c, "/d", "g1").unwrap());
     }
+
 }
