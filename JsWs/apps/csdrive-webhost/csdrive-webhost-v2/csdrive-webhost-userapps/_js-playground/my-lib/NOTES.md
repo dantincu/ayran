@@ -46,11 +46,11 @@ cons.log(["All sources:", { value: s, expandTo: 2 }]);
 ## Script to dump the main source to local data
 
 ```JS
-$a.s.main = $a.s.all.find(source => source.label === "0000");
+const mainSrc = (await $a.notes.sources.list()).find(source => source.label === "0000");
 
 await $a.ld(async (data, update) => {
     data.s ??= {};
-    data.s.main = $a.s.main;
+    data.s.main = mainSrc;
     await update();
 });
 ```
