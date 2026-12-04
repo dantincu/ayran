@@ -502,10 +502,14 @@ const TerminalPanel = forwardRef<TerminalHandle, TerminalPanelProps>(function Te
 
   // ---- The built-in editing, used only while no `onKeyDown` handler is registered ----
   //
-  // A fresh terminal shows a caret before any code has run, so it works as a plain text grid until something takes over:
-  // typing (overwriting what's under the caret), Backspace/Delete, Enter, the arrows, Home/End (Ctrl: the start / the end
-  // of the text), Page Up/Down, Shift with any of those to select, Ctrl+A, the mouse (a press puts the caret there, a drag
-  // selects), and the clipboard. Registering even one handler turns all of it off — the panel then only relays keys.
+  // A fresh terminal shows a caret before any code has run, so it works as a small text editor until something takes over.
+  // Each row is a line of text: typing inserts at the caret and pushes the rest of the line along, Backspace/Delete remove
+  // a character and pull the rest back (at a line's start/end they join two lines), Enter splits the line. A line longer
+  // than the grid makes every row longer (wrapping on, it's drawn on more lines). The caret only ever sits on a character
+  // or just after a line's last one, and never below the last line: the arrows, Home/End (Ctrl: the start / the end of the
+  // text), Page Up/Down and the mouse all keep it there. Shift with a move, or a drag, selects; Ctrl+A selects everything;
+  // the clipboard keys copy, cut and paste. Registering even one key handler turns all of it off — the panel then only
+  // relays keys (copying a selection still works).
 
   const hasKeyHandlers = () => handlersRef.current.size > 0
 
@@ -542,85 +546,26 @@ const TerminalPanel = forwardRef<TerminalHandle, TerminalPanelProps>(function Te
     return lines.join('\n')
   }
 
-  /** Blanks the selected characters (their colors stay) and puts the caret where the selection started. */
-  function eraseSelection(sel: Selection) {
-    const c = colsRef.current
-    const [lo, hi] = selectionBounds(sel)
-    const next = gridRef.current.slice()
-    for (let i = lo; i <= hi && i < next.length; i++) next[i] = { ...next[i], ch: '' }
-    gridRef.current = next
-    setGrid(next)
-    const k = { row: Math.floor(lo / c), col: lo % c }
-    caretRef.current = k
-    setCaretState(k)
-    setSelectionState(null)
-    selectionRef.current = null
-    anchorRef.current = null
-  }
-
-  /** Types `text` from the caret, overwriting what's there. At the end of a row it goes on to the next one when lines wrap,
-   * and makes the row longer when they don't; past the last row it adds rows (up to the ceiling). */
-  function typeText(text: string) {
-    let c = colsRef.current
-    let r = rowsRef.current
-    let g = gridRef.current.slice()
-    let { row, col } = caretRef.current ?? { row: 0, col: 0 }
-    const grow = (nc: number, nr: number) => {
-      g = remapGrid(g, c, r, nc, nr)
-      c = nc
-      r = nr
-    }
-    /** Makes room for the caret's own cell; false when the grid can't grow any further. */
-    const ensureCaretCell = (): boolean => {
-      if (col >= c) {
-        if (!wrapLinesRef.current && c < MAX_COLS) grow(c + 1, r)
-        else {
-          row++
-          col = 0
-        }
-      }
-      if (row >= r) {
-        if (r >= MAX_ROWS) {
-          row = r - 1
-          return false
-        }
-        grow(c, row + 1)
-      }
-      return true
-    }
-    for (const ch of text.replace(/\r\n?/g, '\n')) {
-      if (ch === '\n') {
-        row++
-        col = 0
-        if (!ensureCaretCell()) break
-        continue
-      }
-      if (!ensureCaretCell()) break
-      g[row * c + col] = { ...g[row * c + col], ch: ch === '\t' ? ' ' : ch }
-      col++
-    }
-    ensureCaretCell()
-    col = Math.min(col, c - 1)
-    gridRef.current = g
-    colsRef.current = c
-    rowsRef.current = r
-    setGrid(g)
-    setCols(c)
-    setRows(r)
-    const k = { row, col }
-    caretRef.current = k
-    setCaretState(k)
-  }
-
-  /** The column just after a row's last character (the last column when the row is full). */
-  function endOfRow(row: number): number {
+  /** The grid as lines of cells, one per row. */
+  function linesOf(): Cell[][] {
     const c = colsRef.current
     const g = gridRef.current
-    for (let col = c - 1; col >= 0; col--) if (g[row * c + col]?.ch) return Math.min(col + 1, c - 1)
+    return Array.from({ length: rowsRef.current }, (_, r) => g.slice(r * c, (r + 1) * c))
+  }
+
+  /** How long a line's text is: up to its last character (a blank cell that's only coloured doesn't count). */
+  function textLen(line: Cell[] | undefined): number {
+    if (!line) return 0
+    for (let i = line.length - 1; i >= 0; i--) if (line[i].ch) return i + 1
     return 0
   }
 
-  /** The last row holding a character (0 when there's none). */
+  function rowTextLen(row: number): number {
+    const c = colsRef.current
+    return textLen(gridRef.current.slice(row * c, (row + 1) * c))
+  }
+
+  /** The last row with a character (0 when there's none). */
   function lastTextRow(): number {
     const c = colsRef.current
     const g = gridRef.current
@@ -628,16 +573,107 @@ const TerminalPanel = forwardRef<TerminalHandle, TerminalPanelProps>(function Te
     return 0
   }
 
-  /** Moves the caret; with `extend`, selects from where the selection started (or the caret was) to the new place. */
+  /** The last line the caret may go to: the last one with text, or the caret's own when it's further down (a line just
+   * made with Enter is still empty). */
+  function lastLine(): number {
+    return Math.max(lastTextRow(), Math.min(caretRef.current?.row ?? 0, rowsRef.current - 1))
+  }
+
+  /** A caret place kept on the text: never below the last line, never past the end of its line. */
+  function clampPos(row: number, col: number): { row: number; col: number } {
+    // Not `clampInt`, which takes a non-finite number for the minimum: `Infinity` here means "as far as it goes".
+    const within = (n: number, max: number) => (Number.isNaN(n) ? 0 : Math.max(0, Math.min(max, Math.floor(n))))
+    const r = within(row, lastLine())
+    return { row: r, col: within(col, rowTextLen(r)) }
+  }
+
+  /** Writes `lines` back as the grid and puts the caret at `caret`: the grid gets wider for a line that no longer fits
+   * (and keeps a column free after the longest, for the caret), and keeps its rows — a line taken away leaves an empty
+   * row at the bottom, a line added takes an empty one from there, or makes the grid taller. False, changing nothing,
+   * when it wouldn't fit under the ceilings. */
+  function commitLines(lines: Cell[][], caret: { row: number; col: number }): boolean {
+    const r = rowsRef.current
+    const isBlankLine = (line: Cell[]) => line.every((cell) => cell.ch === '' && cell.fg === '' && cell.bg === '')
+    while (lines.length > r && lines.length - 1 > caret.row && isBlankLine(lines[lines.length - 1])) lines.pop()
+    if (lines.length > MAX_ROWS) return false
+    let longest = caret.col
+    for (const line of lines) longest = Math.max(longest, textLen(line))
+    if (longest >= MAX_COLS) return false
+    const nc = Math.max(colsRef.current, longest + 1)
+    const nr = Math.max(r, lines.length)
+    const g = makeBlankGrid(nc, nr)
+    lines.forEach((line, row) => {
+      for (let col = 0; col < Math.min(nc, line.length); col++) g[row * nc + col] = line[col]
+    })
+    gridRef.current = g
+    colsRef.current = nc
+    rowsRef.current = nr
+    setGrid(g)
+    setCols(nc)
+    setRows(nr)
+    caretRef.current = caret
+    setCaretState(caret)
+    anchorRef.current = null
+    selectionRef.current = null
+    setSelectionState(null)
+    return true
+  }
+
+  /** Inserts `text` at the caret, a new line at each `\n`, pushing what follows along. */
+  function insertText(text: string) {
+    const lines = linesOf()
+    let { row, col } = clampPos(caretRef.current?.row ?? 0, caretRef.current?.col ?? 0)
+    for (const raw of text.replace(/\r\n?/g, '\n')) {
+      if (raw === '\n') {
+        const line = lines[row]
+        lines[row] = line.slice(0, col)
+        lines.splice(row + 1, 0, line.slice(col))
+        row++
+        col = 0
+        continue
+      }
+      const line = lines[row].slice()
+      while (line.length < col) line.push({ ch: '', fg: '', bg: '' })
+      line.splice(col, 0, { ch: raw === '\t' ? ' ' : raw, fg: '', bg: '' })
+      lines[row] = line
+      col++
+    }
+    commitLines(lines, { row, col })
+  }
+
+  /** Removes everything from place `a` up to (not including) place `b` — characters, and the line breaks between — and
+   * pulls what follows back to `a`. */
+  function removeBetween(a: { row: number; col: number }, b: { row: number; col: number }) {
+    const lines = linesOf()
+    const lastRow = lines.length - 1
+    const bRow = Math.min(b.row, lastRow)
+    const bCol = b.row > lastRow ? Infinity : b.col
+    const first = lines[a.row].slice(0, a.col)
+    while (first.length < a.col) first.push({ ch: '', fg: '', bg: '' })
+    lines.splice(a.row, bRow - a.row + 1, first.concat(lines[bRow].slice(bCol)))
+    commitLines(lines, a)
+  }
+
+  /** Removes the selected text, joining the lines it spans. */
+  function removeSelection(sel: Selection) {
+    const c = colsRef.current
+    const [lo, hi] = selectionBounds(sel)
+    const end = hi + 1
+    removeBetween({ row: Math.floor(lo / c), col: lo % c }, { row: Math.floor(end / c), col: end % c })
+  }
+
+  /** Moves the caret (kept on the text); with `extend`, selects from where the selection started (or the caret was) to
+   * the new place. */
   function moveCaret(row: number, col: number, extend: boolean) {
     const c = colsRef.current
-    const r = rowsRef.current
-    const k = { row: clampInt(row, 0, r - 1), col: clampInt(col, 0, c - 1) }
+    const k = clampPos(row, col)
+    if (k.col >= c) resizeGrid(k.col + 1, rowsRef.current)
+    const cols = colsRef.current
     const from = caretRef.current ?? { row: 0, col: 0 }
     if (extend) {
-      if (anchorRef.current === null) anchorRef.current = linearIndex(from.row, from.col, c)
+      if (anchorRef.current === null) anchorRef.current = linearIndex(from.row, from.col, cols)
       const a = anchorRef.current
-      const b = linearIndex(k.row, k.col, c)
+      const b = linearIndex(k.row, k.col, cols)
       // The cells between the two caret places — the later one's own cell isn't part of it.
       const sel = a === b ? null : rangeOf(Math.min(a, b), Math.max(a, b) - 1)
       setSelectionState(sel)
@@ -659,23 +695,21 @@ const TerminalPanel = forwardRef<TerminalHandle, TerminalPanelProps>(function Te
 
   /** The built-in editing's answer to a key; true when it handled it. */
   function defaultKey(e: TerminalKeyEvent): boolean {
-    const c = colsRef.current
-    const r = rowsRef.current
-    const cur = caretRef.current ?? { row: 0, col: 0 }
+    const cur = clampPos(caretRef.current?.row ?? 0, caretRef.current?.col ?? 0)
     const sel = selectionRef.current
     const extend = e.shiftKey
     const ctrl = e.ctrlKey || e.metaKey
     switch (e.key) {
-      case 'ArrowLeft': {
-        const i = Math.max(0, linearIndex(cur.row, cur.col, c) - 1)
-        moveCaret(Math.floor(i / c), i % c, extend)
+      case 'ArrowLeft':
+        if (cur.col > 0) moveCaret(cur.row, cur.col - 1, extend)
+        else if (cur.row > 0) moveCaret(cur.row - 1, rowTextLen(cur.row - 1), extend)
+        else moveCaret(0, 0, extend)
         return true
-      }
-      case 'ArrowRight': {
-        const i = Math.min(r * c - 1, linearIndex(cur.row, cur.col, c) + 1)
-        moveCaret(Math.floor(i / c), i % c, extend)
+      case 'ArrowRight':
+        if (cur.col < rowTextLen(cur.row)) moveCaret(cur.row, cur.col + 1, extend)
+        else if (cur.row < lastLine()) moveCaret(cur.row + 1, 0, extend)
+        else moveCaret(cur.row, cur.col, extend)
         return true
-      }
       case 'ArrowUp':
         moveCaret(cur.row - 1, cur.col, extend)
         return true
@@ -686,8 +720,8 @@ const TerminalPanel = forwardRef<TerminalHandle, TerminalPanelProps>(function Te
         moveCaret(ctrl ? 0 : cur.row, 0, extend)
         return true
       case 'End': {
-        const row = ctrl ? lastTextRow() : cur.row
-        moveCaret(row, endOfRow(row), extend)
+        const row = ctrl ? lastLine() : cur.row
+        moveCaret(row, rowTextLen(row), extend)
         return true
       }
       case 'PageUp':
@@ -698,58 +732,31 @@ const TerminalPanel = forwardRef<TerminalHandle, TerminalPanelProps>(function Te
         return true
     }
     if (ctrl && !e.altKey && e.key.toLowerCase() === 'a') {
-      const g = gridRef.current
-      let last = -1
-      for (let i = g.length - 1; i >= 0; i--)
-        if (g[i].ch) {
-          last = i
-          break
-        }
-      if (last >= 0) {
-        anchorRef.current = 0
-        const s = rangeOf(0, last)
-        setSelectionState(s)
-        selectionRef.current = s
-      }
+      moveCaret(0, 0, false)
+      const end = lastLine()
+      moveCaret(end, rowTextLen(end), true)
       return true
     }
     if (ctrl || e.altKey) return false
     if (e.key === 'Backspace') {
-      if (sel) {
-        eraseSelection(sel)
-        return true
-      }
-      let { row, col } = cur
-      if (col > 0) col--
-      else if (row > 0) {
-        row--
-        col = c - 1
-      }
-      setCell(row, col, '')
-      moveCaret(row, col, false)
+      if (sel) removeSelection(sel)
+      else if (cur.col > 0) removeBetween({ row: cur.row, col: cur.col - 1 }, cur)
+      else if (cur.row > 0) removeBetween({ row: cur.row - 1, col: rowTextLen(cur.row - 1) }, cur)
       return true
     }
     if (e.key === 'Delete') {
-      if (sel) eraseSelection(sel)
-      else setCell(cur.row, cur.col, '')
+      // Shift+Delete is a cut: the cut event takes the selection out.
+      if (e.shiftKey) return false
+      if (sel) removeSelection(sel)
+      else if (cur.col < rowTextLen(cur.row)) removeBetween(cur, { row: cur.row, col: cur.col + 1 })
+      else if (cur.row < rowsRef.current - 1) removeBetween(cur, { row: cur.row + 1, col: 0 })
       return true
     }
-    if (e.key === 'Enter') {
-      if (sel) eraseSelection(sel)
-      typeText('\n')
-      return true
-    }
-    if (e.key === 'Tab') {
-      if (sel) eraseSelection(sel)
-      typeText('  ')
-      return true
-    }
-    if (e.key.length === 1) {
-      if (sel) eraseSelection(sel)
-      typeText(e.key)
-      return true
-    }
-    return false
+    const typed = e.key === 'Enter' ? '\n' : e.key === 'Tab' ? '  ' : e.key.length === 1 ? e.key : null
+    if (typed === null) return false
+    if (sel) removeSelection(sel)
+    insertText(typed)
+    return true
   }
 
   /** Ctrl/⌘+C, X or V, Ctrl+Insert, Shift+Insert, Shift+Delete: left to the browser, which fires copy/cut/paste for them. */
@@ -791,7 +798,7 @@ const TerminalPanel = forwardRef<TerminalHandle, TerminalPanelProps>(function Te
     const sel = selectionRef.current
     if (!sel) return
     e.clipboardData.setData('text/plain', selectedText(sel))
-    if (!hasKeyHandlers()) eraseSelection(sel)
+    if (!hasKeyHandlers()) removeSelection(sel)
   }
 
   function handlePaste(e: ReactClipboardEvent<HTMLDivElement>) {
@@ -810,16 +817,25 @@ const TerminalPanel = forwardRef<TerminalHandle, TerminalPanelProps>(function Te
     }
     if (hasKeyHandlers()) return
     const sel = selectionRef.current
-    if (sel) eraseSelection(sel)
-    typeText(text)
+    if (sel) removeSelection(sel)
+    insertText(text)
   }
 
-  /** The cell under a mouse event's target, as a linear index — or null outside the cells (the padding). */
-  function cellIndexOf(target: EventTarget | null): number | null {
-    const el = (target as HTMLElement | null)?.closest?.('[data-i]') as HTMLElement | null
-    if (!el) return null
-    const i = Number(el.dataset.i)
-    return Number.isFinite(i) ? i : null
+  /** The caret place under the pointer: before the character pressed, or after it when pressed on its right half; at the
+   * end of the line when pressed past it (in the row, or beside a wrapped row's cells); below the text, the end of the last
+   * line. `moveCaret` then keeps it on the text. */
+  function posAt(e: ReactMouseEvent<HTMLDivElement>): { row: number; col: number } {
+    const c = colsRef.current
+    const target = e.target as HTMLElement | null
+    const cell = target?.closest?.('[data-i]') as HTMLElement | null
+    if (cell) {
+      const i = Number(cell.dataset.i)
+      const r = cell.getBoundingClientRect()
+      return { row: Math.floor(i / c), col: (i % c) + (e.clientX > r.left + r.width / 2 ? 1 : 0) }
+    }
+    const rowEl = target?.closest?.('[data-row]') as HTMLElement | null
+    if (rowEl) return { row: Number(rowEl.dataset.row), col: Infinity }
+    return { row: Infinity, col: Infinity }
   }
 
   function handleMouseDown(e: ReactMouseEvent<HTMLDivElement>) {
@@ -827,31 +843,15 @@ const TerminalPanel = forwardRef<TerminalHandle, TerminalPanelProps>(function Te
     e.preventDefault()
     containerRef.current?.focus()
     if (e.button !== 0 || hasKeyHandlers()) return
-    const i = cellIndexOf(e.target)
-    if (i === null) return
-    const c = colsRef.current
-    if (e.shiftKey) {
-      moveCaret(Math.floor(i / c), i % c, true)
-    } else {
-      moveCaret(Math.floor(i / c), i % c, false)
-      anchorRef.current = i
-    }
+    const p = posAt(e)
+    moveCaret(p.row, p.col, e.shiftKey)
     draggingRef.current = true
   }
 
   function handleMouseMove(e: ReactMouseEvent<HTMLDivElement>) {
     if (!draggingRef.current || (e.buttons & 1) === 0) return
-    const i = cellIndexOf(e.target)
-    const a = anchorRef.current
-    if (i === null || a === null) return
-    const c = colsRef.current
-    // A drag selects every cell from the one pressed to the one under the pointer.
-    const sel = i === a ? null : rangeOf(a, i)
-    setSelectionState(sel)
-    selectionRef.current = sel
-    const k = { row: Math.floor(i / c), col: i % c }
-    caretRef.current = k
-    setCaretState(k)
+    const p = posAt(e)
+    moveCaret(p.row, p.col, true)
   }
 
   useEffect(() => {
@@ -917,7 +917,7 @@ const TerminalPanel = forwardRef<TerminalHandle, TerminalPanelProps>(function Te
             0
           </span>
           {rowIndexes.map((row) => (
-            <div key={row} className="js-playground-term-row">
+            <div key={row} className="js-playground-term-row" data-row={row}>
               {grid.slice(row * cols, row * cols + drawnCols(row)).map((cell, col) => (
                 <TerminalCellView
                   key={col}

@@ -1506,7 +1506,7 @@ export default function JsPlaygroundApp() {
               has the focus, and <code>getDefaultColors()</code> (<code>{'{ foreground, background }'}</code>, each a <code>#rrggbb</code> string — the
               panel's own current colors, resolved live from the active theme, in the same shape <code>setCell</code>'s own <code>fg</code>/<code>bg</code>
               already take). With <strong>no</strong> <code>onKeyDown</code> handler registered at all, the panel falls back to a minimal built-in default —
-              a printable character is typed at the caret, Backspace/Delete erase, Enter moves to the start of the next row
+              each row is a line of text: typing inserts at the caret, Backspace/Delete remove a character and pull the rest back, Enter splits the line
               — so plain typing already works before any code runs. The moment you register even one handler, that default steps aside completely. <code>getText()</code> reads what's in the grid as plain text (a line per row, trailing spaces and empty lines dropped) — what
               you typed there, ready to be read as commands — <code>setText(text)</code> replaces the whole grid with some text and{' '}
               <code>getCaret()</code> says where the caret is. Each tab's terminal is kept with the tab, like its unsaved code. The panel keeps the
