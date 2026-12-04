@@ -17,15 +17,21 @@ const $a: MyLibNamespace = {
     notes,
     n,
     tmp: {},
-    cons: ayran?.jsPlayground?.console
+    cons: ayran?.jsPlayground?.console,
+    aw: <T>(val: T, callback: (val: T) => void): T => {
+        callback(val);
+        return val;
+    },
+    w: <TIn, TOut>(inVal: TIn, callback: (inVal: TIn) => TOut): TOut => callback(inVal)
 };
 
 const $prevA = (window as any).$a;
+let initialize = true;
 
 if ("function" === typeof $prevA) {
-    await $prevA($a);
+    initialize = await $prevA($a);
 }
 
-window.$a = $a;
-
-console.log("My lib has been initialized");
+if (initialize !== false) {
+    window.$a = $a;
+}

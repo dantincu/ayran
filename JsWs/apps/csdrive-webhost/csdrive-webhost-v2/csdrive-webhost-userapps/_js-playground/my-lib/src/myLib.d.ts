@@ -47,6 +47,8 @@ declare global {
         n: MyNotesApi;
         tmp: any;
         cons?: AyranPlaygroundConsole;
+        aw: <T>(val: T, callback: (val: T) => void) => T;
+        w: <TIn, TOut = any>(inVal: TIn, callback: (inVal: TIn) => TOut) => TOut;
     }
     
     interface Window {

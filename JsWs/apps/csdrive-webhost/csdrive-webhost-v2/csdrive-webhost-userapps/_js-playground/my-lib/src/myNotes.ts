@@ -9,22 +9,21 @@ export const n: MyNotesApi = {
     list: async ($s: FileSource, $p: string, opts?: {
         print?: boolean | null,
         expandPrintTo?: number | null,
-        select?: ((note: NoteRef) => NoteRef | any) | null,
-        logArgs?: ((notesList: (NoteRef | any)[]) => any[]) | null,
+        select?: ((notesList: NoteRef[]) => { [idx: string]: any } | any) | null,
+        logArgs?: ((notesMap: ({ [idx: string]: any } | any)) => any[]) | null,
         afterLoad?: ((notesList: (NoteRef | any)[]) => Promise<void>) | null,
     } | null) => $wa(async ($a) => {
         opts ??= {};
         opts = {...opts};
         opts.print ??= true;
-        opts.expandPrintTo ??= 2;
+        opts.expandPrintTo ??= 1;
 
-        opts.select ??= (note: NoteRef) => ({
-            index: note.index,
-            title: note.title
-        });
-        
-        opts.logArgs ??= (notesList) => [{
-            value: notesList,
+        opts.select ??= $a.w<{ [idx: string]: string }>(
+            {}, notesMap => (notesList: NoteRef[]) => $a.aw(notesMap, () => notesList.forEach(
+                note => notesMap[note.index] = note.title)));
+
+        opts.logArgs ??= (notesMap) => [{
+            value: notesMap,
             expandTo: opts!.expandPrintTo
         }];
 
@@ -34,8 +33,8 @@ export const n: MyNotesApi = {
         await opts.afterLoad(notesList);
 
         if (opts.print) {
-            const notesToPrint = notesList.map(opts.select);
-            const args = opts.logArgs(notesToPrint);
+            const notesMap = opts.select!(notesList);
+            const args = opts.logArgs(notesMap);
             $a.cons!.log(args);
         }
     })
