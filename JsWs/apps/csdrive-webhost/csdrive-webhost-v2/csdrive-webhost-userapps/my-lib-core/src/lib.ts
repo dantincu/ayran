@@ -41,8 +41,8 @@ export function createLib<TJspg extends CoreJsPlayground = CoreJsPlayground>(opt
 
 /** Puts `$a` on `window`. A function already there (set before the lib loaded) is called with the new `$a` first, and
  * returning `false` from it keeps the lib from replacing it. Returns whether `$a` was installed. */
-export async function installLib($a: MyLibNamespace<any>): Promise<boolean> {
-    const $prevA = (window as any).$a;
+export async function installLib($a: MyLibNamespace<any>, libPropName = "$a"): Promise<boolean> {
+    const $prevA = (window as any)[libPropName];
     let initialize = true;
 
     if ("function" === typeof $prevA) {
@@ -50,7 +50,7 @@ export async function installLib($a: MyLibNamespace<any>): Promise<boolean> {
     }
 
     if (initialize !== false) {
-        window.$a = $a;
+        (window as any)[libPropName] = $a;
         return true;
     }
 
