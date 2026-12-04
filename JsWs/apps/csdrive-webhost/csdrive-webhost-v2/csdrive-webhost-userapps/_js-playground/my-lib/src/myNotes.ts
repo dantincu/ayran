@@ -1,40 +1,60 @@
-import { FileSource, notes, type NoteRef } from "./notes";
+import { FileSource, type NoteRef } from "./notes";
 
 const $wa = <T>(callback: ($a: MyLibNamespace) => T) => {
     const $a = (window as any).$a as MyLibNamespace;
     return callback($a);
 }
 
+export type StrMapOrAny = { [idx: string]: any } | any;
+
 export const n: MyNotesApi = {
+    loadAncestors: async ($s: FileSource, $p: string) => $wa(async ($a) => {
+        const ancs: NoteRef[] = $p === "" ? [] : [(await $a.notes.notes.read($s, $p))!];
+
+        if (!ancs[0]) {
+            ancs.splice(0, 1);
+        } else {
+            const parentPath = ancs[0]?.folder.split("/").slice(0, -1).join("/") || "";
+            const parentAncs = await $a.n.loadAncestors($s, parentPath);
+            ancs.splice(0, 0, ...parentAncs);
+        }
+
+        return ancs;
+        
+    }),
     list: async ($s: FileSource, $p: string, opts?: {
         print?: boolean | null,
         expandPrintTo?: number | null,
-        select?: ((notesList: NoteRef[]) => { [idx: string]: any } | any) | null,
-        logArgs?: ((notesMap: ({ [idx: string]: any } | any)) => any[]) | null,
-        afterLoad?: ((notesList: (NoteRef | any)[]) => Promise<void>) | null,
+        select?: ((ancs: NoteRef[], descs: NoteRef[]) => StrMapOrAny) | null,
+        logArgs?: (([ancs, descsMap]: [NoteRef[], StrMapOrAny]) => any[]) | null,
+        afterLoad?: ((ancs: NoteRef[], descs: NoteRef[]) => Promise<void>) | null,
     } | null) => $wa(async ($a) => {
         opts ??= {};
         opts = {...opts};
         opts.print ??= true;
-        opts.expandPrintTo ??= 1;
+        opts.expandPrintTo ??= 3;
 
-        opts.select ??= $a.w<{ [idx: string]: string }>(
-            {}, notesMap => (notesList: NoteRef[]) => $a.aw(notesMap, () => notesList.forEach(
-                note => notesMap[note.index] = note.title)));
+        opts.select ??= $a.w({} as StrMapOrAny,
+            (descsMap) => (ancs: NoteRef[], descs: NoteRef[]) => {
+                const retAncs = ancs.map(note => ({ index: note.index, title: note.title }));
+                descs.forEach(note => descsMap[note.index] = note.title);
+                return [retAncs, descsMap];
+            });
 
-        opts.logArgs ??= (notesMap) => [{
-            value: notesMap,
+        opts.logArgs ??= ([ancs, descsMap]) => [{
+            value: [ancs, descsMap],
             expandTo: opts!.expandPrintTo
         }];
 
-        opts.afterLoad ??= async (_) => {};
+        opts.afterLoad ??= async () => {};
 
-        const notesList = await notes.notes.children($s, $p);
-        await opts.afterLoad(notesList);
+        const descs = await $a.notes.notes.children($s, $p);
+        const ancs = await $a.n.loadAncestors($s, $p);
+        await opts.afterLoad(ancs, descs);
 
         if (opts.print) {
-            const notesMap = opts.select!(notesList);
-            const args = opts.logArgs(notesMap);
+            const [retAncs, descsMap] = opts.select!(ancs, descs);
+            const args = opts.logArgs([retAncs, descsMap]);
             $a.cons!.log(args);
         }
     })

@@ -33,7 +33,18 @@ declare global {
     type NotesApi = import('./notes').NotesApiType
 
     interface MyNotesApi {
-
+        loadAncestors: ($s: FileSource, $p: string) => Promise<NoteRef[]>;
+        list: ($s: FileSource, $p: string, opts?: {
+                print?: boolean | null;
+                expandPrintTo?: number | null;
+                select?: ((descs: NoteRef[]) => {
+                    [idx: string]: any;
+                } | any) | null;
+                logArgs?: ((descsMap: ({
+                    [idx: string]: any;
+                } | any)) => any[]) | null;
+                afterLoad?: ((descs: (NoteRef | any)[]) => Promise<void>) | null;
+            } | null) => Promise<void>;
     }
 
     interface MyLibNamespace {

@@ -28,7 +28,7 @@ async function readDefaultTemplate() {
 
 async function createTabs(n, makeCode = (template) => template) {
   const template = await readDefaultTemplate();
-  for (let i = 0; i < n; i++) {
+  for (let i = 1; i <= n; i++) {
     const code = await makeCode(template, i);
     const id = await $a.jspg.tabs.add({ name: String(i).padStart(3, "0") + ".js", code, activate: false });
     await $a.jspg.tabs.save(id);
@@ -39,8 +39,6 @@ await createTabs(12, (template, i) => {
     let name = '';
 
     switch(i) {
-        case 0:
-            break;
         case 1:
         case 2:
             name = '288';
