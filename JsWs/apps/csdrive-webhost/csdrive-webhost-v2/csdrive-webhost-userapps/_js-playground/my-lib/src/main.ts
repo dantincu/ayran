@@ -15,7 +15,7 @@ if (!jsPlayground) {
 const $a = createLib<AyranJsPlayground>({ jspg: jsPlayground, dataDir: "jspg/my-lib" });
 
 // Reading both data files now, as my-lib always has: a missing or broken one stops the profile at once.
-await $a.myRemoteData.load();
-await $a.myLocalData.load();
+// await $a.myRemoteData.load();
+// await $a.myLocalData.load();
 
 await installLib($a);

@@ -309,9 +309,10 @@
   box-shadow: inset 0 0 0 2px var(--accent);
 }
 
-/* The panel and its wrap button: the button sits over the panel's corner and doesn't scroll with it. */
+/* The terminal and its own header above it (the wrap button lives there, so it never covers the text). The terminal
+   itself is the one that scrolls; with auto-fit (the default) its grid is exactly as big as it shows, so it only
+   scrolls once the text goes past it. */
 .js-playground-term-wrap {
-  position: relative;
   flex: 1;
   min-height: 0;
   min-width: 0;
@@ -319,10 +320,24 @@
   flex-direction: column;
 }
 
+.js-playground-term-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-bg);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.js-playground-term-title {
+  flex: 1;
+  min-width: 0;
+}
+
 .js-playground-term-wrap-toggle {
-  position: absolute;
-  top: 4px;
-  right: 4px;
   width: 24px;
   height: 24px;
   padding: 0;
@@ -333,7 +348,6 @@
   border-radius: 4px;
   background: var(--panel-bg);
   color: var(--muted);
-  opacity: 0.85;
   cursor: pointer;
 }
 
@@ -343,16 +357,27 @@
 }
 
 .js-playground-term-wrap-toggle:hover {
-  opacity: 1;
   color: var(--fg);
 }
 
 /* One line per row. Not wrapping: each row is as wide as its cells and the grid as wide as its rows, so the panel
    scrolls sideways. Wrapping: a row flows onto more lines at the panel's width. */
 .js-playground-term-grid {
+  position: relative;
   font: 14px/20px 'Cascadia Code', Consolas, 'Liberation Mono', monospace;
   white-space: pre;
   width: max-content;
+  user-select: none;
+}
+
+/* One character, out of sight, measured to work out how many columns fit the panel. */
+.js-playground-term-measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1ch;
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .js-playground-term-row {

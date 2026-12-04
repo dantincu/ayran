@@ -460,6 +460,9 @@ export default function JsPlaygroundApp() {
       getCaret: () => terminalHandles.current.get(activeIdRef.current ?? '')?.getCaret() ?? null,
       setWrapLines: (wrap: boolean) => terminalHandles.current.get(activeIdRef.current ?? '')?.setWrapLines(wrap),
       getWrapLines: () => terminalHandles.current.get(activeIdRef.current ?? '')?.getWrapLines() ?? true,
+      setAutoFit: (fit: boolean) => terminalHandles.current.get(activeIdRef.current ?? '')?.setAutoFit(fit),
+      getAutoFit: () => terminalHandles.current.get(activeIdRef.current ?? '')?.getAutoFit() ?? true,
+      onPaste: (handler: (text: string) => void) => terminalHandles.current.get(activeIdRef.current ?? '')?.onPaste(handler) ?? (() => {}),
     }
     // The fourth panel's own API — the node itself is one of the module-level map's own entries, never
     // recreated here; `focus()` is the one extra convenience `jsPlayground.terminal.focus()` already has.
@@ -1503,12 +1506,16 @@ export default function JsPlaygroundApp() {
               has the focus, and <code>getDefaultColors()</code> (<code>{'{ foreground, background }'}</code>, each a <code>#rrggbb</code> string — the
               panel's own current colors, resolved live from the active theme, in the same shape <code>setCell</code>'s own <code>fg</code>/<code>bg</code>
               already take). With <strong>no</strong> <code>onKeyDown</code> handler registered at all, the panel falls back to a minimal built-in default —
-              a printable character echoes at the caret and advances it, Backspace erases the character behind it, Enter moves to the start of the next row
+              a printable character is typed at the caret, Backspace/Delete erase, Enter moves to the start of the next row
               — so plain typing already works before any code runs. The moment you register even one handler, that default steps aside completely. <code>getText()</code> reads what's in the grid as plain text (a line per row, trailing spaces and empty lines dropped) — what
               you typed there, ready to be read as commands — <code>setText(text)</code> replaces the whole grid with some text and{' '}
               <code>getCaret()</code> says where the caret is. Each tab's terminal is kept with the tab, like its unsaved code. The panel keeps the
               caret in view: up and down always, and — with long lines not wrapping (its corner button, or <code>setWrapLines(false)</code>;{' '}
-              <code>getWrapLines()</code> says which) — sideways too.
+              <code>getWrapLines()</code> says which) — sideways too. The grid fits the panel and grows and shrinks with it (never below
+              what it holds); <code>resize(cols, rows)</code> turns that off and <code>setAutoFit(true)</code> back on. With no{' '}
+              <code>onKeyDown</code> handler, the built-in editing also moves the caret with the arrows, Home/End (Ctrl: the start/end of the
+              text), Page Up/Down and a click, selects with Shift or a drag, and copies, cuts and pastes; <code>onPaste(handler)</code> gets
+              pasted text instead.
             </li>
             <li>
               <code>{ayranName}.jsPlayground.panel.root</code> — the *active tab's own* fourth panel, bottom-right: a real, plain{' '}

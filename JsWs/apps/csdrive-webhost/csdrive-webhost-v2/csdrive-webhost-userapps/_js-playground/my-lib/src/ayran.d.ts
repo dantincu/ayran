@@ -88,6 +88,11 @@ declare global {
      * sideways to keep the caret in view. It always scrolls up and down to keep the caret in view. Kept with the tab. */
     setWrapLines(wrap: boolean): void
     getWrapLines(): boolean
+    /** On (the default), the grid fits the panel and grows and shrinks with it; `resize()` turns it off. */
+    setAutoFit(fit: boolean): void
+    getAutoFit(): boolean
+    /** Text pasted into the panel; returns an unsubscribe function. */
+    onPaste(handler: (text: string) => void): () => void
   }
 
   /** The fourth panel: a plain DOM node of your own, kept for as long as its tab exists. */
