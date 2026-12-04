@@ -56,7 +56,7 @@ await $a.ld(async (data, update) => {
     data.s ??= {};
     data.s.all = await $a.notes.sources.list();
     data.s.main = data.s.all.find(source => source.label === "0000");
-    await update();
+    await update(data);
 });
 ```
 
@@ -76,11 +76,11 @@ await $a.ld(async(data, update) => {
 
         data.tb[i] = {
             idx: i,
-            p1: [...p],
-            p2: [...p]
+            p1: [...$p],
+            p2: [...$p]
         };
     }
 
-    await update();
+    await update(data);
 });
 ```
