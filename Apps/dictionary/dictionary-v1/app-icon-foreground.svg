@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Android's adaptive-icon foreground: app-icon.svg's book alone, scaled into the safe zone (the
+       launcher masks the layer to its own shape and shows only about the middle two thirds).
+       The background layer is the color #1f5f8b (res/values/ic_launcher_background.xml). -->
+  <g transform="translate(512 512) scale(0.68) translate(-512 -512)">
+    <path d="M232 250c0-22 18-40 40-40h230v604H272c-22 0-40-18-40-40z" fill="#f4efe6"/>
+    <path d="M792 250c0-22-18-40-40-40H522v604h230c22 0 40-18 40-40z" fill="#ffffff"/>
+    <rect x="502" y="200" width="20" height="624" fill="#163f5c"/>
+    <text x="367" y="600" font-family="Georgia, 'Times New Roman', serif" font-size="300" font-weight="700" text-anchor="middle" fill="#1f5f8b">A</text>
+    <text x="657" y="600" font-family="Georgia, 'Times New Roman', serif" font-size="300" font-weight="700" text-anchor="middle" fill="#c0563b">z</text>
+  </g>
+</svg>

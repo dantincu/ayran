@@ -1,0 +1,7 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Base application theme. The window background shows behind the status and navigation bars
+         (MainActivity pads the page out of them), so it matches the page's own background. -->
+    <style name="Theme.ayran_dictionary" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/app_background</item>
+    </style>
+</resources>

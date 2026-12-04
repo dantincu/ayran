@@ -1,0 +1,16 @@
+# Frontend
+node_modules
+/dist
+*.log
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+
+# Rust / Tauri
+/src-tauri/target
+/src-tauri/gen/schemas
+
+# Personal, never committed: the Android release keystore and its passwords.
+# The committed template is docs/private-template/.
+/docs/private/

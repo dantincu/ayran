@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <rect width="1024" height="1024" rx="220" fill="#1f5f8b"/>
+  <path d="M232 250c0-22 18-40 40-40h230v604H272c-22 0-40-18-40-40z" fill="#f4efe6"/>
+  <path d="M792 250c0-22-18-40-40-40H522v604h230c22 0 40-18 40-40z" fill="#ffffff"/>
+  <rect x="502" y="200" width="20" height="624" fill="#163f5c"/>
+  <text x="367" y="600" font-family="Georgia, 'Times New Roman', serif" font-size="300" font-weight="700" text-anchor="middle" fill="#1f5f8b">A</text>
+  <text x="657" y="600" font-family="Georgia, 'Times New Roman', serif" font-size="300" font-weight="700" text-anchor="middle" fill="#c0563b">z</text>
+</svg>
