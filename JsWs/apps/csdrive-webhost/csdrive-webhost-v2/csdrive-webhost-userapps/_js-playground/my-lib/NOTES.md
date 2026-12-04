@@ -11,20 +11,60 @@ jspg.run(await jspg.readFile("user", "jspg/my-lib/main.js"));
 
 ## Script to create n tabs
 
-The following code, when executed by a tab, will create n tabs whose name will be 000.js, 001.js, 002.js, ..., 00n-1.js, according to the argument passed in (if its greater than 10, there will be only 1 leading zero and so on):
+`createTabs(n, makeCode)` creates and saves n tabs named 000.js, 001.js, 002.js, …, padded to 3 digits (010.js and on have one leading zero, 100.js and on none). Each tab's code is what `makeCode(template, i)` returns: `template` is the default template's code (the one starred in Manage templates…, `""` when none is set) and `i` is the tab's number, from 0. Leave `makeCode` out to use the template as it is.
 
 ```JS
-const n = 13; // how many tabs to create
-const { jspg } = $a;
-// Pad to 3 digits: 000..009, then 010..099 (one leading zero), then 100.. as they are.
-for (let i = 0; i < n; i++) {
-  // Starts with the default template (the one starred in Manage templates…), then is saved to the scripts folder.
-  const id = await jspg.tabs.add({ name: String(i).padStart(3, "0") + ".js", activate: false });
-  await jspg.tabs.save(id);
+// The default template's code, or "" when none is set or it can't be read.
+async function readDefaultTemplate() {
+  const name = JSON.parse((await $a.t3i.invoke("get_app_state", { key: "jsPlayground.defaultTemplate" })) ?? "null");
+  const dir = JSON.parse((await $a.t3i.invoke("get_app_state", { key: "jsPlayground.templatesDirectory" })) ?? "null");
+  if (!name || !dir) return "";
+  try {
+    return await $a.jspg.readFile(dir.root, dir.path ? `${dir.path}/${name}` : name);
+  } catch {
+    return "";
+  }
 }
+
+async function createTabs(n, makeCode = (template) => template) {
+  const template = await readDefaultTemplate();
+  for (let i = 0; i < n; i++) {
+    const code = await makeCode(template, i);
+    const id = await $a.jspg.tabs.add({ name: String(i).padStart(3, "0") + ".js", code, activate: false });
+    await $a.jspg.tabs.save(id);
+  }
+}
+
+await createTabs(12, (template, i) => {
+    let name = '';
+
+    switch(i) {
+        case 0:
+            break;
+        case 1:
+        case 2:
+            name = '288';
+            break;
+        case 3:
+        case 4:
+            name = '287';
+            break;
+        case 5:
+        case 6:
+            name = '293';
+            break;
+        case 7:
+        case 8:
+            name = '294';
+            break;
+    }
+
+    template = template.replaceAll("// {!!}", name);
+    return template;
+});
 ```
 
-Each tab is saved as a file of the same name in the scripts folder (set it once by saving any tab by hand). A file that already exists stops the script with an error instead of being replaced; pass `{ overwrite: true }` to `save` to replace it. Leave `activate: false` out to switch to each tab as it is created (the last one stays shown).
+Each tab is saved as a file of the same name in the scripts folder (set it once by saving any tab by hand). A file that already exists stops the script with an error instead of being replaced; pass `{ overwrite: true }` to `save` to replace it. Remove `activate: false` to switch to each tab as it's created (the last one stays shown). `makeCode` may be `async`.
 
 ## Script to list sources
 
