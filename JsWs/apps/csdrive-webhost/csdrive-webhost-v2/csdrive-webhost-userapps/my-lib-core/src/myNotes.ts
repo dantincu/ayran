@@ -1,4 +1,5 @@
 import { FileSource, type NoteRef } from "./notes";
+import { runTrmrk, type TrmrkOptions } from "./trmrk";
 
 const $wa = <T>(callback: ($a: MyLibNamespace) => T) => {
     const $a = (window as any).$a as MyLibNamespace;
@@ -57,5 +58,12 @@ export const n: MyNotesApi = {
             const args = opts.logArgs([retAncs, descsMap]);
             $a.cons!.log(args);
         }
-    })
+    }),
+    cmd: {
+        trmrk: {
+            // Runs the ported turmerik tools (_p, _rf, _uc, _ux — see src/trmrk/index.ts): every non-empty line of `cmd`
+            // is a command, typed as in CMD; `$p` (a folder of `$s`) stands in for the current directory.
+            run: async ($s: FileSource, $p: string, cmd: string, opts?: TrmrkOptions) => runTrmrk($s, $p, cmd, opts)
+        }
+    }
 }

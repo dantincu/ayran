@@ -1,0 +1,15 @@
+{
+  "name": "my-lib-core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The reusable part of my JS Playground lib, for any web app inside Ayran CsDrive WebHost: bundled into dist/my-lib-core.js, and imported by _js-playground/my-lib.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && esbuild src/main.ts --bundle --format=esm --target=es2022 --outfile=dist/my-lib-core.js",
+    "watch": "esbuild src/main.ts --bundle --format=esm --target=es2022 --outfile=dist/my-lib-core.js --watch"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "~5.9.0"
+  }
+}

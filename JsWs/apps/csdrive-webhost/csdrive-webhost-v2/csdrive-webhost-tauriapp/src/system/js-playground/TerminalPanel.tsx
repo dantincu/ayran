@@ -1,4 +1,5 @@
-import { forwardRef, memo, useCallback, useImperativeHandle, useRef, useState } from 'react'
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
+import { WrapText } from 'lucide-react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 
 /** Every key this panel ever hands the running JS code — raw, no interpretation of its own: the panel "does
@@ -53,6 +54,43 @@ export interface TerminalHandle {
    * offer. Returns an unsubscribe function. More than one handler may be registered at once; one throwing
    * doesn't stop the others from being called. */
   onKeyDown(handler: (e: TerminalKeyEvent) => void): () => void
+  /** The text in the grid, one line per row: an empty cell reads as a space, each line loses its trailing spaces and the
+   * trailing empty lines are dropped — so what was typed comes back as plain text, ready to be read as commands. */
+  getText(): string
+  /** Clears the grid (colors included) and writes `text` from the top-left corner, a new row at each `\n` and wherever a
+   * line is longer than the grid is wide; whatever doesn't fit below the last row is dropped. The caret goes right after
+   * the last character written. */
+  setText(text: string): void
+  /** Where the caret is, or `null` when it was never placed. */
+  getCaret(): { row: number; col: number } | null
+  /** Everything needed to show the grid again later — what `JsPlaygroundApp.tsx` saves per tab. */
+  getSnapshot(): TerminalSnapshot
+  /** On (the default), a row wider than the panel wraps onto as many lines as it needs; off, rows keep their whole width
+   * and the panel scrolls sideways to keep the caret in view. Either way it scrolls up and down to keep the caret in view.
+   * The same as the panel's own wrap button; kept with the tab. */
+  setWrapLines(wrap: boolean): void
+  getWrapLines(): boolean
+}
+
+/** A terminal's contents as saved with its tab: the size, every cell that isn't a blank default one (`[index, ch, fg?, bg?]`,
+ * `index` counted row by row), and the caret. The selection isn't kept. */
+export interface TerminalSnapshot {
+  cols: number
+  rows: number
+  cells: Array<[number, string, string?, string?]>
+  caret: { row: number; col: number } | null
+  caretVisible: boolean
+  /** Absent in a snapshot saved before this existed: on. */
+  wrapLines?: boolean
+}
+
+/** A snapshot read back from storage — anything that isn't one is ignored (the terminal starts blank). */
+export function asTerminalSnapshot(value: unknown): TerminalSnapshot | null {
+  if (typeof value !== 'object' || value === null) return null
+  const v = value as Partial<TerminalSnapshot>
+  if (typeof v.cols !== 'number' || typeof v.rows !== 'number' || !Array.isArray(v.cells)) return null
+  const caret = v.caret && typeof v.caret.row === 'number' && typeof v.caret.col === 'number' ? { row: v.caret.row, col: v.caret.col } : null
+  return { cols: v.cols, rows: v.rows, cells: v.cells.filter((c) => Array.isArray(c) && typeof c[0] === 'number' && typeof c[1] === 'string'), caret, caretVisible: v.caretVisible !== false, wrapLines: v.wrapLines !== false }
 }
 
 interface Cell {
@@ -98,6 +136,16 @@ function remapGrid(prev: Cell[], oldCols: number, oldRows: number, newCols: numb
   return next
 }
 
+function gridFromSnapshot(snapshot: TerminalSnapshot): { cols: number; rows: number; grid: Cell[] } {
+  const cols = clampInt(snapshot.cols, 1, MAX_COLS)
+  const rows = clampInt(snapshot.rows, 1, MAX_ROWS)
+  const grid = makeBlankGrid(cols, rows)
+  for (const [index, ch, fg, bg] of snapshot.cells) {
+    if (index >= 0 && index < grid.length) grid[index] = { ch, fg: fg ?? '', bg: bg ?? '' }
+  }
+  return { cols, rows, grid }
+}
+
 function linearIndex(row: number, col: number, cols: number): number {
   return row * cols + col
 }
@@ -132,20 +180,47 @@ function inSelection(row: number, col: number, sel: Selection | null, cols: numb
  * `useImperativeHandle`'s own returned object never has to be rebuilt, and `jsPlayground.terminal`'s wrapper
  * functions (which capture this handle once, in an effect that runs on mount) always reach the *current*
  * grid, not a stale snapshot from whenever that effect first ran. */
-const TerminalPanel = forwardRef<TerminalHandle, object>(function TerminalPanel(_props, ref) {
-  const [cols, setCols] = useState(DEFAULT_COLS)
-  const [rows, setRows] = useState(DEFAULT_ROWS)
-  const [grid, setGrid] = useState<Cell[]>(() => makeBlankGrid(DEFAULT_COLS, DEFAULT_ROWS))
-  const [caret, setCaretState] = useState<{ row: number; col: number } | null>({ row: 0, col: 0 })
-  const [caretVisible, setCaretVisible] = useState(true)
+interface TerminalPanelProps {
+  /** What the grid shows when it mounts — the tab's saved contents. Read once. */
+  initial?: TerminalSnapshot | null
+  /** Called after anything that a snapshot holds changes (not on mount) — the caller reads `getSnapshot()` when it saves. */
+  onChange?: () => void
+}
+
+const TerminalPanel = forwardRef<TerminalHandle, TerminalPanelProps>(function TerminalPanel({ initial, onChange }, ref) {
+  const [restored] = useState(() => (initial ? gridFromSnapshot(initial) : null))
+  const [cols, setCols] = useState(restored?.cols ?? DEFAULT_COLS)
+  const [rows, setRows] = useState(restored?.rows ?? DEFAULT_ROWS)
+  const [grid, setGrid] = useState<Cell[]>(() => restored?.grid ?? makeBlankGrid(DEFAULT_COLS, DEFAULT_ROWS))
+  const [caret, setCaretState] = useState<{ row: number; col: number } | null>(initial ? initial.caret : { row: 0, col: 0 })
+  const [caretVisible, setCaretVisible] = useState(initial ? initial.caretVisible : true)
   const [selection, setSelectionState] = useState<Selection | null>(null)
+  const [wrapLines, setWrapLinesState] = useState(initial?.wrapLines !== false)
 
   const colsRef = useRef(cols)
   const rowsRef = useRef(rows)
   const gridRef = useRef(grid)
+  const caretRef = useRef(caret)
+  const caretVisibleRef = useRef(caretVisible)
+  const wrapLinesRef = useRef(wrapLines)
+  wrapLinesRef.current = wrapLines
   colsRef.current = cols
   rowsRef.current = rows
   gridRef.current = grid
+  caretRef.current = caret
+  caretVisibleRef.current = caretVisible
+
+  // Tells the owner something worth saving changed — skipped for the mount itself, which only shows what was saved.
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
+  const mounted = useRef(false)
+  useEffect(() => {
+    if (!mounted.current) {
+      mounted.current = true
+      return
+    }
+    onChangeRef.current?.()
+  }, [grid, cols, rows, caret, caretVisible, wrapLines])
 
   const containerRef = useRef<HTMLDivElement | null>(null)
   const handlersRef = useRef<Set<(e: TerminalKeyEvent) => void>>(new Set())
@@ -210,10 +285,86 @@ const TerminalPanel = forwardRef<TerminalHandle, object>(function TerminalPanel(
     return { foreground, background }
   }, [])
 
+  const getText = useCallback(() => {
+    const c = colsRef.current
+    const g = gridRef.current
+    const lines: string[] = []
+    for (let r = 0; r < rowsRef.current; r++) {
+      let line = ''
+      for (let col = 0; col < c; col++) line += g[r * c + col].ch || ' '
+      lines.push(line.replace(/\s+$/, ''))
+    }
+    while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
+    return lines.join('\n')
+  }, [])
+
+  const setText = useCallback((text: string) => {
+    const c = colsRef.current
+    const r = rowsRef.current
+    const next = makeBlankGrid(c, r)
+    let row = 0
+    let col = 0
+    for (const ch of text.replace(/\r\n?/g, '\n')) {
+      if (ch === '\n') {
+        row++
+        col = 0
+      } else {
+        if (col >= c) {
+          row++
+          col = 0
+        }
+        if (row >= r) break
+        next[row * c + col] = { ch, fg: '', bg: '' }
+        col++
+      }
+      if (row >= r) break
+    }
+    setGrid(next)
+    setCaretState({ row: Math.min(row, r - 1), col: Math.min(col, c - 1) })
+  }, [])
+
+  const getCaret = useCallback(() => (caretRef.current ? { ...caretRef.current } : null), [])
+
+  const getSnapshot = useCallback((): TerminalSnapshot => {
+    const cells: TerminalSnapshot['cells'] = []
+    gridRef.current.forEach((cell, i) => {
+      if (cell.ch === '' && cell.fg === '' && cell.bg === '') return
+      const entry: [number, string, string?, string?] = [i, cell.ch]
+      if (cell.fg || cell.bg) entry.push(cell.fg)
+      if (cell.bg) entry.push(cell.bg)
+      cells.push(entry)
+    })
+    return { cols: colsRef.current, rows: rowsRef.current, cells, caret: caretRef.current, caretVisible: caretVisibleRef.current, wrapLines: wrapLinesRef.current }
+  }, [])
+
+  const setWrapLines = useCallback((wrap: boolean) => setWrapLinesState(!!wrap), [])
+  const getWrapLines = useCallback(() => wrapLinesRef.current, [])
+
+  // Keeps the caret in view: up and down always; sideways only when rows don't wrap (wrapped rows never stick out).
+  useLayoutEffect(() => {
+    const box = containerRef.current
+    const cell = box?.querySelector<HTMLElement>('.js-playground-term-cell-caret')
+    if (!box || !cell) return
+    // A margin the size of the panel's padding, so following the caret back to the first row/column shows the padding too.
+    const margin = 8
+    const b = box.getBoundingClientRect()
+    const c = cell.getBoundingClientRect()
+    const top = b.top + box.clientTop + margin
+    const bottom = b.top + box.clientTop + box.clientHeight - margin
+    if (c.top < top) box.scrollTop -= top - c.top
+    else if (c.bottom > bottom) box.scrollTop += c.bottom - bottom
+    if (!wrapLines) {
+      const left = b.left + box.clientLeft + margin
+      const right = b.left + box.clientLeft + box.clientWidth - margin
+      if (c.left < left) box.scrollLeft -= left - c.left
+      else if (c.right > right) box.scrollLeft += c.right - right
+    }
+  }, [caret, caretVisible, wrapLines, cols, rows])
+
   useImperativeHandle(
     ref,
-    () => ({ resize, setCell, getCell, clear, setCaret, showCaret, setSelection, clearSelection, getSize, focus, onKeyDown: onKeyDownApi, getDefaultColors }),
-    [resize, setCell, getCell, clear, setCaret, showCaret, setSelection, clearSelection, getSize, focus, onKeyDownApi, getDefaultColors],
+    () => ({ resize, setCell, getCell, clear, setCaret, showCaret, setSelection, clearSelection, getSize, focus, onKeyDown: onKeyDownApi, getDefaultColors, getText, setText, getCaret, getSnapshot, setWrapLines, getWrapLines }),
+    [resize, setCell, getCell, clear, setCaret, showCaret, setSelection, clearSelection, getSize, focus, onKeyDownApi, getDefaultColors, getText, setText, getCaret, getSnapshot, setWrapLines, getWrapLines],
   )
 
   // **A built-in default, but only while nothing has taken over** — asked for directly, after live-testing
@@ -229,6 +380,15 @@ const TerminalPanel = forwardRef<TerminalHandle, object>(function TerminalPanel(
   // editor (no arrow-key caret movement, no scrolling once the last row is reached: the caret simply clamps
   // there), and nothing held with Ctrl/Alt/Meta is echoed (reserved for whatever a real handler would do
   // with it instead).
+  /** The row after `row` — past the last one, a new row is added (up to the ceiling), so typing goes on below and the
+   * panel scrolls down to it. */
+  function nextRow(row: number): number {
+    if (row + 1 < rows) return row + 1
+    if (rows >= MAX_ROWS) return rows - 1
+    resize(cols, rows + 1)
+    return row + 1
+  }
+
   function defaultEcho(e: TerminalKeyEvent) {
     if (e.ctrlKey || e.altKey || e.metaKey) return
     const cur = caret ?? { row: 0, col: 0 }
@@ -244,7 +404,7 @@ const TerminalPanel = forwardRef<TerminalHandle, object>(function TerminalPanel(
       return
     }
     if (e.key === 'Enter') {
-      setCaretState({ row: Math.min(cur.row + 1, rows - 1), col: 0 })
+      setCaretState({ row: nextRow(cur.row), col: 0 })
       return
     }
     if (e.key.length === 1) {
@@ -253,7 +413,7 @@ const TerminalPanel = forwardRef<TerminalHandle, object>(function TerminalPanel(
       col++
       if (col >= cols) {
         col = 0
-        row = Math.min(row + 1, rows - 1)
+        row = nextRow(row)
       }
       setCaretState({ row, col })
     }
@@ -278,31 +438,47 @@ const TerminalPanel = forwardRef<TerminalHandle, object>(function TerminalPanel(
     })
   }
 
+  // One line per row: wrapping on, a row wider than the panel flows onto more lines (`flex-wrap`); off, it keeps its
+  // width and the panel scrolls sideways.
+  const rowIndexes = Array.from({ length: rows }, (_, r) => r)
   return (
-    <div
-      ref={containerRef}
-      className="js-playground-term"
-      tabIndex={0}
-      onKeyDown={handleKeyDown}
-      onMouseDown={() => containerRef.current?.focus()}
-      aria-label="Terminal panel, fully controlled by the running JavaScript code"
-    >
-      <div className="js-playground-term-grid" style={{ gridTemplateColumns: `repeat(${cols}, 1ch)` }}>
-        {grid.map((cell, i) => {
-          const row = Math.floor(i / cols)
-          const col = i % cols
-          return (
-            <TerminalCellView
-              key={i}
-              ch={cell.ch}
-              fg={cell.fg}
-              bg={cell.bg}
-              caret={caretVisible && caret !== null && caret.row === row && caret.col === col}
-              selected={inSelection(row, col, selection, cols)}
-            />
-          )
-        })}
+    <div className="js-playground-term-wrap">
+      <div
+        ref={containerRef}
+        className={`js-playground-term${wrapLines ? ' js-playground-term-wrapping' : ''}`}
+        tabIndex={0}
+        onKeyDown={handleKeyDown}
+        onMouseDown={() => containerRef.current?.focus()}
+        aria-label="Terminal panel, fully controlled by the running JavaScript code"
+      >
+        <div className="js-playground-term-grid">
+          {rowIndexes.map((row) => (
+            <div key={row} className="js-playground-term-row">
+              {grid.slice(row * cols, (row + 1) * cols).map((cell, col) => (
+                <TerminalCellView
+                  key={col}
+                  ch={cell.ch}
+                  fg={cell.fg}
+                  bg={cell.bg}
+                  caret={caretVisible && caret !== null && caret.row === row && caret.col === col}
+                  selected={inSelection(row, col, selection, cols)}
+                />
+              ))}
+            </div>
+          ))}
+        </div>
       </div>
+      <button
+        type="button"
+        className={`js-playground-term-wrap-toggle${wrapLines ? ' active' : ''}`}
+        aria-pressed={wrapLines}
+        title={wrapLines ? 'Long lines wrap — press to keep them on one line and scroll sideways' : "Long lines don't wrap — press to wrap them"}
+        aria-label="Wrap long lines"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => setWrapLinesState((w) => !w)}
+      >
+        <WrapText size={14} aria-hidden="true" />
+      </button>
     </div>
   )
 })

@@ -1,0 +1,5 @@
+node_modules
+dist
+
+# Hard links to the turmerik tools' config (see src/trmrk/config/README.md)
+src/trmrk/config/*.json

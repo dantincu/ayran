@@ -11,23 +11,11 @@ jspg.run(await jspg.readFile("user", "jspg/my-lib/main.js"));
 
 ## Script to create n tabs
 
-`createTabs(n, makeCode)` creates and saves n tabs named 000.js, 001.js, 002.js, …, padded to 3 digits (010.js and on have one leading zero, 100.js and on none). Each tab's code is what `makeCode(template, i)` returns: `template` is the default template's code (the one starred in Manage templates…, `""` when none is set) and `i` is the tab's number, from 0. Leave `makeCode` out to use the template as it is.
+`createTabs(n, makeCode)` creates and saves n tabs named 001.js, 002.js, …, padded to 3 digits (010.js and on have one leading zero, 100.js and on none). Each tab's code is what `makeCode(template, i)` returns: `template` is the default template's code (the one starred in Manage templates…, `""` when none is set) and `i` is the tab's number, from 1. Leave `makeCode` out to use the template as it is.
 
 ```JS
-// The default template's code, or "" when none is set or it can't be read.
-async function readDefaultTemplate() {
-  const name = JSON.parse((await $a.t3i.invoke("get_app_state", { key: "jsPlayground.defaultTemplate" })) ?? "null");
-  const dir = JSON.parse((await $a.t3i.invoke("get_app_state", { key: "jsPlayground.templatesDirectory" })) ?? "null");
-  if (!name || !dir) return "";
-  try {
-    return await $a.jspg.readFile(dir.root, dir.path ? `${dir.path}/${name}` : name);
-  } catch {
-    return "";
-  }
-}
-
 async function createTabs(n, makeCode = (template) => template) {
-  const template = await readDefaultTemplate();
+  const template = (await $a.jspg.readDefaultTemplate()) ?? "";
   for (let i = 1; i <= n; i++) {
     const code = await makeCode(template, i);
     const id = await $a.jspg.tabs.add({ name: String(i).padStart(3, "0") + ".js", code, activate: false });

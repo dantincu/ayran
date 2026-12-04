@@ -17,7 +17,8 @@ import { isTypingTarget } from '../../lib/keyboard'
 import { loadJsPlaygroundProfiles, saveJsPlaygroundProfiles, type JsPlaygroundProfile, type JsPlaygroundProfiles } from '../../lib/jsPlaygroundProfiles'
 import ProfilesModal from './ProfilesModal'
 import TerminalPanel from './TerminalPanel'
-import type { TerminalHandle, TerminalKeyEvent } from './TerminalPanel'
+import { asTerminalSnapshot } from './TerminalPanel'
+import type { TerminalHandle, TerminalKeyEvent, TerminalSnapshot } from './TerminalPanel'
 import FourPanelGrid from './FourPanelGrid'
 import type { ColHidden, DividerHidden, FourPanelGridHandle, FourPanelLayoutState, RowHidden } from './FourPanelGrid'
 import { isTabDirty, loadPlaygroundTabs, makeBlankTab, sanitizeTabName, savePlaygroundTabs, type PlaygroundTabsState, type SavedLocation } from './playgroundTabs'
@@ -33,6 +34,8 @@ import TemplatesModal from './TemplatesModal'
  * shape, under its own key so loading one doesn't have to wait on the other. Per **tab** (`lib/currentTabState.ts`),
  * like everything else this page persists. */
 const LAYOUT_KEY = 'jsPlayground.layout'
+// Each playground tab's terminal contents (`TerminalSnapshot`, by tab id), saved like its unsaved code.
+const TERMINALS_KEY = 'jsPlayground.terminals'
 /** Written a moment after the last keystroke, the same debounce (and reasoning — a keystroke shouldn't
  * mean a round trip) `NoteEditPage.tsx`'s own draft-saving already uses. */
 const SAVE_DEBOUNCE_MS = 600
@@ -251,6 +254,10 @@ export default function JsPlaygroundApp() {
   // `initial` prop, which (like every other `useState` initializer) is read exactly once, at mount.
   const layoutInitialRef = useRef<FourPanelLayoutState | undefined>(undefined)
   const layoutSaveTimer = useRef<number | null>(null)
+  // The terminals' saved contents, by tab id: read once at load (each panel shows its own at mount), then kept current
+  // from the panels themselves (`getSnapshot`) whenever one changes, and saved with the same debounce as the code.
+  const terminalSnapshots = useRef<Map<string, TerminalSnapshot>>(new Map())
+  const terminalsSaveTimer = useRef<number | null>(null)
   // Mirrors `FourPanelGrid`'s own `mode` purely so the toolbar's own toggle button (below) can show which
   // mode a click would switch *to* — `FourPanelGrid` itself remains the one source of truth; this is kept
   // in step by `handleLayoutChange` (below), the same notification that already drives the debounced save.
@@ -339,8 +346,14 @@ export default function JsPlaygroundApp() {
   // renders. `loadPlaygroundTabs` itself handles the migration from an install's old, single-code key.
   useEffect(() => {
     let cancelled = false
-    Promise.all([loadPlaygroundTabs(), getTabState<FourPanelLayoutState>(LAYOUT_KEY)]).then(([loaded, savedLayout]) => {
+    Promise.all([loadPlaygroundTabs(), getTabState<FourPanelLayoutState>(LAYOUT_KEY), getTabState<Record<string, unknown>>(TERMINALS_KEY).catch(() => undefined)]).then(([loaded, savedLayout, savedTerminals]) => {
       if (cancelled) return
+      if (savedTerminals && typeof savedTerminals === 'object') {
+        for (const tab of loaded.tabs) {
+          const snapshot = asTerminalSnapshot(savedTerminals[tab.id])
+          if (snapshot) terminalSnapshots.current.set(tab.id, snapshot)
+        }
+      }
       tabsStateRef.current = loaded
       layoutInitialRef.current = savedLayout
       setTabsState(loaded)
@@ -349,6 +362,37 @@ export default function JsPlaygroundApp() {
       cancelled = true
     }
   }, [])
+
+  const saveTerminalsNow = useCallback(() => {
+    const ids = new Set((tabsStateRef.current?.tabs ?? []).map((t) => t.id))
+    const all: Record<string, TerminalSnapshot> = {}
+    for (const [id, snapshot] of terminalSnapshots.current) if (ids.has(id)) all[id] = snapshot
+    setTabState(TERMINALS_KEY, all).catch(() => {})
+  }, [])
+  const scheduleTerminalsSave = useCallback(() => {
+    if (terminalsSaveTimer.current != null) window.clearTimeout(terminalsSaveTimer.current)
+    terminalsSaveTimer.current = window.setTimeout(() => {
+      terminalsSaveTimer.current = null
+      saveTerminalsNow()
+    }, SAVE_DEBOUNCE_MS)
+  }, [saveTerminalsNow])
+  useEffect(
+    () => () => {
+      if (terminalsSaveTimer.current != null) {
+        window.clearTimeout(terminalsSaveTimer.current)
+        saveTerminalsNow()
+      }
+    },
+    [saveTerminalsNow],
+  )
+  const handleTerminalChange = useCallback((tabId: string) => {
+    const snapshot = terminalHandles.current.get(tabId)?.getSnapshot()
+    if (snapshot) terminalSnapshots.current.set(tabId, snapshot)
+    scheduleTerminalsSave()
+    // A terminal is saved under its tab's id, so the tabs themselves must be saved too: a tab nobody typed code into
+    // yet was never saved, and would come back with a fresh id after a reload, leaving its terminal behind.
+    scheduleTabsSave()
+  }, [scheduleTerminalsSave, scheduleTabsSave])
 
   const handleCodeChange = useCallback((tabId: string, value: string) => {
     updateTabs((prev) => ({ ...prev, tabs: prev.tabs.map((t) => (t.id === tabId ? { ...t, code: value } : t)) }))
@@ -411,6 +455,11 @@ export default function JsPlaygroundApp() {
       focus: () => terminalHandles.current.get(activeIdRef.current ?? '')?.focus(),
       onKeyDown: (handler: (e: TerminalKeyEvent) => void) => terminalHandles.current.get(activeIdRef.current ?? '')?.onKeyDown(handler) ?? (() => {}),
       getDefaultColors: () => terminalHandles.current.get(activeIdRef.current ?? '')?.getDefaultColors() ?? { foreground: '#000000', background: '#ffffff' },
+      getText: () => terminalHandles.current.get(activeIdRef.current ?? '')?.getText() ?? '',
+      setText: (text: string) => terminalHandles.current.get(activeIdRef.current ?? '')?.setText(String(text)),
+      getCaret: () => terminalHandles.current.get(activeIdRef.current ?? '')?.getCaret() ?? null,
+      setWrapLines: (wrap: boolean) => terminalHandles.current.get(activeIdRef.current ?? '')?.setWrapLines(wrap),
+      getWrapLines: () => terminalHandles.current.get(activeIdRef.current ?? '')?.getWrapLines() ?? true,
     }
     // The fourth panel's own API — the node itself is one of the module-level map's own entries, never
     // recreated here; `focus()` is the one extra convenience `jsPlayground.terminal.focus()` already has.
@@ -456,6 +505,8 @@ export default function JsPlaygroundApp() {
       run: runScript,
       readFile: (root: string, path: string) => readTextFile(root, path),
       readFilenFile: (userId: number, path: string) => filenReadFile(userId, path).then((bytes) => new TextDecoder().decode(bytes)),
+      // The default template's code (the one starred in Manage templates…), or null when none is set or it can't be read.
+      readDefaultTemplate: () => readDefaultTemplate(),
       setCode: (value: string) => {
         const tabId = activeIdRef.current
         if (tabId) handleCodeChange(tabId, value)
@@ -739,6 +790,7 @@ export default function JsPlaygroundApp() {
     outputElByTab.current.delete(id)
     nextEntryIdByTab.current.delete(id)
     customPanelNodes.delete(id)
+    if (terminalSnapshots.current.delete(id)) scheduleTerminalsSave()
     setEntriesByTab((prev) => {
       if (!(id in prev)) return prev
       const next = { ...prev }
@@ -1171,6 +1223,8 @@ export default function JsPlaygroundApp() {
             {tabsState.tabs.map((tab) => (
               <div key={tab.id} className={tab.id === tabsState.activeId ? 'js-playground-tab-slot-active' : 'js-playground-tab-slot-hidden'}>
                 <TerminalPanel
+                  initial={terminalSnapshots.current.get(tab.id)}
+                  onChange={() => handleTerminalChange(tab.id)}
                   ref={(h) => {
                     if (h) terminalHandles.current.set(tab.id, h)
                     else terminalHandles.current.delete(tab.id)
@@ -1410,6 +1464,10 @@ export default function JsPlaygroundApp() {
               keeps running until you press Run or call <code>run(...)</code> again).
             </li>
             <li>
+              <code>{ayranName}.jsPlayground.readDefaultTemplate()</code> — the default template's code (the one starred in Manage templates…), or{' '}
+              <code>null</code> when none is set or it can't be read.
+            </li>
+            <li>
               <code>{ayranName}.jsPlayground.readFile(root, path)</code> — reads a local file as text (<code>root</code> is <code>'user'</code> for the user
               folder, or a picked folder's own id).
             </li>
@@ -1446,7 +1504,11 @@ export default function JsPlaygroundApp() {
               panel's own current colors, resolved live from the active theme, in the same shape <code>setCell</code>'s own <code>fg</code>/<code>bg</code>
               already take). With <strong>no</strong> <code>onKeyDown</code> handler registered at all, the panel falls back to a minimal built-in default —
               a printable character echoes at the caret and advances it, Backspace erases the character behind it, Enter moves to the start of the next row
-              — so plain typing already works before any code runs. The moment you register even one handler, that default steps aside completely.
+              — so plain typing already works before any code runs. The moment you register even one handler, that default steps aside completely. <code>getText()</code> reads what's in the grid as plain text (a line per row, trailing spaces and empty lines dropped) — what
+              you typed there, ready to be read as commands — <code>setText(text)</code> replaces the whole grid with some text and{' '}
+              <code>getCaret()</code> says where the caret is. Each tab's terminal is kept with the tab, like its unsaved code. The panel keeps the
+              caret in view: up and down always, and — with long lines not wrapping (its corner button, or <code>setWrapLines(false)</code>;{' '}
+              <code>getWrapLines()</code> says which) — sideways too.
             </li>
             <li>
               <code>{ayranName}.jsPlayground.panel.root</code> — the *active tab's own* fourth panel, bottom-right: a real, plain{' '}

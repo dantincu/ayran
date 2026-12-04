@@ -45,10 +45,24 @@ declare global {
                 } | any)) => any[]) | null;
                 afterLoad?: ((descs: (NoteRef | any)[]) => Promise<void>) | null;
             } | null) => Promise<void>;
+        cmd: {
+            trmrk: {
+                /** Runs the ported turmerik tools (_p, _rf, _uc, _ux): every non-empty line of `cmd` is a command, typed as in CMD;
+                 * `$p` (a folder of `$s`) stands in for the current directory. Questions are asked with `$a.jspg.readLine`.
+                 * See src/trmrk/index.ts. */
+                run: ($s: FileSource, $p: string, cmd: string, opts?: import('./trmrk').TrmrkOptions) => Promise<void>;
+            };
+        };
     }
 
-    interface MyLibNamespace {
-        jspg?: AyranJsPlayground;
+    /** What `jsPlayground` gives the lib — the console-based one outside the JS Playground, the real one inside it (whose
+     * own type, `AyranJsPlayground`, has all of this and more). See `src/jspg.ts`. */
+    type CoreJsPlayground = import('./jspg').CoreJsPlayground;
+    type CoreConsole = import('./jspg').CoreConsole;
+
+    /** `$a`. `TJspg` is the type of `jsPlayground` it was made with (`createLib`). */
+    interface MyLibNamespace<TJspg extends CoreJsPlayground = CoreJsPlayground> {
+        jspg: TJspg;
         t3i: TauriApi;
         myRemoteData: MyLibDataIntf<MyLibRemoteData>;
         rd: (callback?: ((data: MyLibRemoteData, update: (data: MyLibRemoteData) => Promise<void>) => void) | null) => Promise<MyLibRemoteData>;
@@ -57,7 +71,8 @@ declare global {
         notes: NotesApi;
         n: MyNotesApi;
         tmp: any;
-        cons?: AyranPlaygroundConsole;
+        /** `jspg.console`. */
+        cons: CoreConsole;
         aw: <T>(val: T, callback: (val: T) => void) => T;
         w: <TIn, TOut = any>(inVal: TIn, callback: (inVal: TIn) => TOut) => TOut;
     }

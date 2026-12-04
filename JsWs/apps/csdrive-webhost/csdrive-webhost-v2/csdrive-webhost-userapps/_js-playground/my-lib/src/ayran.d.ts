@@ -54,7 +54,7 @@ declare global {
   }
 
   /**
-   * The terminal panel: a grid of character cells that does nothing by itself once a key handler is
+   * The terminal panel (its contents are kept with the tab): a grid of character cells that does nothing by itself once a key handler is
    * registered (with none, it echoes typed characters, Backspace and Enter).
    */
   interface AyranTerminal {
@@ -77,6 +77,17 @@ declare global {
     onKeyDown(handler: (e: AyranKeyEvent) => void): () => void
     /** The panel's own current colors, from the active theme, as `#rrggbb`. */
     getDefaultColors(): { foreground: string; background: string }
+    /** The grid as plain text: a line per row (an empty cell reads as a space), trailing spaces and trailing empty lines dropped. */
+    getText(): string
+    /** Clears the grid and writes `text` from the top-left corner (a new row at each `
+`, or when a line is wider than the grid). */
+    setText(text: string): void
+    /** Where the caret is, or `null`. */
+    getCaret(): { row: number; col: number } | null
+    /** On (the default): a row wider than the panel wraps onto more lines. Off: rows keep their width and the panel scrolls
+     * sideways to keep the caret in view. It always scrolls up and down to keep the caret in view. Kept with the tab. */
+    setWrapLines(wrap: boolean): void
+    getWrapLines(): boolean
   }
 
   /** The fourth panel: a plain DOM node of your own, kept for as long as its tab exists. */
@@ -171,7 +182,7 @@ declare global {
   }
 
   /** The JS Playground's own helpers, available to the editor's code and to every profile. */
-  interface AyranJsPlayground {
+  interface AyranJsPlayground extends CoreJsPlayground {
     /**
      * Runs a string of JavaScript as a fresh, top-level module script (not `eval`: no access to the caller's
      * locals, no return value; top-level `await` works). Replaces whatever script it most recently ran; never
@@ -187,6 +198,9 @@ declare global {
 
     /** Reads a file of a connected Filen account as text. `path` is the path in the drive (e.g. `'/a/b.js'`). */
     readFilenFile(userId: number, path: string): Promise<string>
+
+    /** The default template's code (starred in Manage templates…), or `null` when none is set or it can't be read. */
+    readDefaultTemplate(): Promise<string | null>
 
     /** Replaces the active tab's code in the editor (saved like typing; the running code is unaffected). */
     setCode(code: string): void
