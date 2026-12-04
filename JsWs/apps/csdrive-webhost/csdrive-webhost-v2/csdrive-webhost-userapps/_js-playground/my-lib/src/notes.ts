@@ -332,5 +332,3 @@ export const notesApi = {
 export type NotesApiType = typeof notesApi
 
 export const notes = notesApi
-
-export const n: MyNotesApi = {}

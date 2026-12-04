@@ -1,6 +1,7 @@
 import { t3i } from './t3i';
 import { myRemoteData, myLocalData, ld, rd } from "./myData";
-import { notes, n } from "./notes";
+import { notes } from "./notes";
+import { n } from "./myNotes";
 
 // The namespace's name is the shared setting "ayranGlobal.name" (null until renamed in Settings, i.e. "ayran").
 const globalAyranPropName: string = (await t3i.settings.get("ayranGlobal.name")) ?? "ayran";
