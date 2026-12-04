@@ -25,21 +25,21 @@ export const createMyData = (dataDir: string, root: string = "user") => {
     const myRemoteData = new MyLibDataImpl<MyLibRemoteData>("remote-data.json", dataDir, root);
     const myLocalData = new MyLibDataImpl<MyLibLocalData>("local-data.json", dataDir, root);
 
-    const rd = async (callback?: ((data: MyLibRemoteData, update: (data: MyLibRemoteData) => Promise<void>) => void) | null) => {
-        const data = await myRemoteData.load();
+    const rd = async (callback?: ((data: MyLibRemoteData, update: (data: MyLibRemoteData) => Promise<void>) => Promise<MyLibRemoteData | void | null | undefined>) | null) => {
+        let data = await myRemoteData.load();
 
         if (callback) {
-            callback(data, myRemoteData.update);
+            data = (await callback(data, myRemoteData.update)) ?? data;
         }
 
         return data;
     };
 
-    const ld = async (callback?: ((data: MyLibLocalData, update: (data: MyLibLocalData) => Promise<void>) => void) | null) => {
-        const data = await myLocalData.load();
+    const ld = async (callback?: ((data: MyLibLocalData, update: (data: MyLibLocalData) => Promise<void>) => Promise<MyLibLocalData | void | null | undefined>) | null) => {
+        let data = await myLocalData.load();
 
         if (callback) {
-            callback(data, myLocalData.update);
+            data = (await callback(data, myLocalData.update)) ?? data;
         }
 
         return data;

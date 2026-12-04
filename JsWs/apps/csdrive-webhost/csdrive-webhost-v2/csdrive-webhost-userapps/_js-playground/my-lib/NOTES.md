@@ -24,28 +24,8 @@ async function createTabs(n, makeCode = (template) => template) {
 }
 
 await createTabs(12, (template, i) => {
-    let name = '';
-
-    switch(i) {
-        case 1:
-        case 2:
-            name = '288';
-            break;
-        case 3:
-        case 4:
-            name = '287';
-            break;
-        case 5:
-        case 6:
-            name = '293';
-            break;
-        case 7:
-        case 8:
-            name = '294';
-            break;
-    }
-
-    template = template.replaceAll("// {!!}", name);
+    template = template.replaceAll("// {!!}", [
+        `ti: ${i + 1}`].join("\n  "));
     return template;
 });
 ```
@@ -72,11 +52,35 @@ cons.log(["All sources:", { value: s, expandTo: 2 }]);
 ## Script to dump the main source to local data
 
 ```JS
-const mainSrc = (await $a.notes.sources.list()).find(source => source.label === "0000");
-
 await $a.ld(async (data, update) => {
     data.s ??= {};
-    data.s.main = mainSrc;
+    data.s.all = await $a.notes.sources.list();
+    data.s.main = data.s.all.find(source => source.label === "0000");
+    await update();
+});
+```
+
+## Script to create the initial local data
+
+```JS
+let n = 12;
+
+await $a.ld(async(data, update) => {
+    data.tb = {};
+
+    for (let i = 1; i <= 12; i++) {
+        const $p = [
+            "0001",
+            (["288", "287", "293", "294"])[Math.floor((i - 1) / 2)]
+        ];
+
+        data.tb[i] = {
+            idx: i,
+            p1: [...p],
+            p2: [...p]
+        };
+    }
+
     await update();
 });
 ```

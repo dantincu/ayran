@@ -15,13 +15,18 @@ declare global {
         all: FilesSource[];
     }
 
-    interface MyLibRemoteData extends any {
+    interface MyLibRemoteData {
         tmp: any;
     }
 
-    interface MyLibLocalData extends any {
+    interface LocalTabData {
+
+    }
+
+    interface MyLibLocalData {
         tmp: any;
         s: MyFileSources;
+        tb: { [idx: number]: LocalTabData };
     }
 
     interface MyLibDataIntf<TData> {
@@ -65,9 +70,9 @@ declare global {
         jspg: TJspg;
         t3i: TauriApi;
         myRemoteData: MyLibDataIntf<MyLibRemoteData>;
-        rd: (callback?: ((data: MyLibRemoteData, update: (data: MyLibRemoteData) => Promise<void>) => void) | null) => Promise<MyLibRemoteData>;
+        rd: (callback?: ((data: MyLibRemoteData, update: (data: MyLibRemoteData) => Promise<void>) => Promise<MyLibLocalData | void | null | undefined>) | null) => Promise<MyLibRemoteData>;
         myLocalData: MyLibDataIntf<MyLibLocalData>;
-        ld: (callback?: ((data: MyLibLocalData, update: (data: MyLibLocalData) => Promise<void>) => void) | null) => Promise<MyLibLocalData>;
+        ld: (callback?: ((data: MyLibLocalData, update: (data: MyLibLocalData) => Promise<void>) => Promise<MyLibLocalData | void | null | undefined>) | null) => Promise<MyLibLocalData>;
         notes: NotesApi;
         n: MyNotesApi;
         tmp: any;
