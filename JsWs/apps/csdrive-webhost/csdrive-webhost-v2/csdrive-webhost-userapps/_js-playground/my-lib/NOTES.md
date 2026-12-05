@@ -25,7 +25,7 @@ async function createTabs(n, makeCode = (template) => template) {
 
 await createTabs(12, (template, i) => {
     template = template.replaceAll("// {!!}", [
-        `ti: ${i + 1}`].join("\n  "));
+        `ti: ${i}`].join("\n  "));
     return template;
 });
 ```
@@ -60,27 +60,24 @@ await $a.ld(async (data, update) => {
 });
 ```
 
-## Script to create the initial local data
+## Script to create the tabs local data
 
 ```JS
 let n = 12;
 
-await $a.ld(async(data, update) => {
-    data.tb = {};
+for (let i = 1; i <= 12; i++) {
+    const $p = [
+        "0001",
+        (["288", "287", "293", "294", "999"])[Math.floor((i - 1) / 2)]
+    ].filter(val => !!val);
 
-    for (let i = 1; i <= 12; i++) {
-        const $p = [
-            "0001",
-            (["288", "287", "293", "294"])[Math.floor((i - 1) / 2)]
-        ];
-
-        data.tb[i] = {
-            idx: i,
-            p1: [...$p],
-            p2: [...$p]
-        };
+    const $tb = {
+        idx: i,
+        p1: [...$p],
+        p2: [...$p]
     }
 
-    await update(data);
-});
+    await $a.dMap.d(`tabs-data/${String(i).padStart(3, "0")}.json`).update($tb);
+}
+
 ```

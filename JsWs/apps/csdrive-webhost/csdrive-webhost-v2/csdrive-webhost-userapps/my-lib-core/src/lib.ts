@@ -27,6 +27,7 @@ export function createLib<TJspg extends CoreJsPlayground = CoreJsPlayground>(opt
         rd: data.rd,
         myLocalData: data.myLocalData,
         ld: data.ld,
+        dMap: data.dMap,
         notes,
         n,
         tmp: {},

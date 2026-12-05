@@ -15,23 +15,34 @@ declare global {
         all: FilesSource[];
     }
 
-    interface MyLibRemoteData {
+    interface MyDataCore {
+    }
+
+    interface MyLibRemoteData extends MyDataCore {
         tmp: any;
     }
 
-    interface LocalTabData {
-
+    interface LocalTabData extends MyDataCore {
+        p1: (string | number)[];
+        p2: (string | number)[];
     }
 
     interface MyLibLocalData {
         tmp: any;
         s: MyFileSources;
-        tb: { [idx: number]: LocalTabData };
     }
 
-    interface MyLibDataIntf<TData> {
+    type MyLibDataWithCallback<TData extends MyDataCore> = (
+        data: TData, update: (data: TData) => Promise<void>) => Promise<TData | void | null | undefined>;
+
+    interface MyLibDataIntf<TData extends MyDataCore> {
         load: () => Promise<TData>;
         update: (data: TData) => Promise<void>;
+        with: (callback?: MyLibDataWithCallback<TData> | null) => Promise<TData>;
+    }
+
+    interface MyDataMap {
+        d: <TData extends MyDataCore>(jsonFilePath: string) => MyLibDataIntf<TData>;
     }
 
     /** Contains the notes api — the Notes app's own notes logic, see `src/notes.ts`. */
@@ -70,9 +81,10 @@ declare global {
         jspg: TJspg;
         t3i: TauriApi;
         myRemoteData: MyLibDataIntf<MyLibRemoteData>;
-        rd: (callback?: ((data: MyLibRemoteData, update: (data: MyLibRemoteData) => Promise<void>) => Promise<MyLibLocalData | void | null | undefined>) | null) => Promise<MyLibRemoteData>;
+        rd: (callback?: ((data: MyLibRemoteData, update: (data: MyLibRemoteData) => Promise<void>) => Promise<MyLibRemoteData | void | null | undefined>) | null) => Promise<MyLibRemoteData>;
         myLocalData: MyLibDataIntf<MyLibLocalData>;
         ld: (callback?: ((data: MyLibLocalData, update: (data: MyLibLocalData) => Promise<void>) => Promise<MyLibLocalData | void | null | undefined>) | null) => Promise<MyLibLocalData>;
+        dMap: MyDataMap;
         notes: NotesApi;
         n: MyNotesApi;
         tmp: any;
