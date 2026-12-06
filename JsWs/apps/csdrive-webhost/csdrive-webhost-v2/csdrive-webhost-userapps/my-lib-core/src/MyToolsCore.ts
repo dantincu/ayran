@@ -1,7 +1,7 @@
 import { parseInput, ParsedInput } from "./inputParser";
 import { getTabData } from "./tabs";
 
-export class MyTools {
+export class MyToolsCore {
     constructor(
         public readonly ti: number,
         public readonly funcs: Record<string, (pgArgs: PgArgsType) => Promise<void | unknown>>) {
@@ -45,24 +45,34 @@ export class MyTools {
         await this.funcs[pgArgs.$args.args[0] as string](pgArgs);
     }
 
-    async cd({ $si, $s, $tb, $p, $args }: PgArgsType) {
-        const newDir = $args.args[1] as string ?? "";
-        let update = false;
+    async ls(pgArgs: PgArgsType) {
+        const { $s, $p } = pgArgs;
+        const notes = await $a!.n.list($s, $p.join("/"));
+        return notes;
+    }
 
-        if (update = (newDir.length > 1 && newDir !== ".")) {
-          if (newDir === "..") {
-            $p.splice(-1, 1);
-          } else {
-            $p.push(newDir);
-          }
-          
-          await this.tb($tb);
+    async cd(pgArgs: PgArgsType) {
+        const { $tb, $p, $args } = pgArgs;
+        const newPath = ($args.args[1] as string ?? "").split('/');
+
+        for (let i = 0; i < newPath.length; i++) {
+            const newDir = newPath[i];
+
+            if (newDir.length > 1 && newDir !== ".") {
+              if (newDir === "..") {
+                $p.splice(-1, 1);
+              } else {
+                $p.push(newDir);
+              }
+              
+              await this.tb($tb);
+            }
         }
-
-        return $p;
+        
+        let _ = await this.ls(pgArgs);
     }
 }
 
-export type PgArgsType = Awaited<ReturnType<MyTools["toPgArgs"]>>;
+export type PgArgsType = Awaited<ReturnType<MyToolsCore["toPgArgs"]>>;
 
-export type MyToolsType = typeof MyTools;
+export type MyToolsCoreType = typeof MyToolsCore;

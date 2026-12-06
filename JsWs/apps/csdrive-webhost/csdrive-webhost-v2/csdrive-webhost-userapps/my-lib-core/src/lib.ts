@@ -9,9 +9,9 @@ import { getSrc } from './sources';
 import { getTabData } from './tabs';
 import { nullifyStr } from "./utils";
 import { parseInput } from "./inputParser";
-import { MyTools } from "./MyTools";
+import { MyToolsCore, MyToolsCoreType } from "./MyToolsCore";
 
-export interface CreateLibOptions<TJspg extends CoreJsPlayground> {
+export interface CreateLibOptions<TJspg extends CoreJsPlayground, TMyTools extends MyToolsCoreType> {
     /** The `jsPlayground` the lib uses (`$a.jspg`, `$a.cons`, and where the commands ask their questions). Default: the
      * console-based one (`consoleJsPlayground`); the JS Playground passes its real one. */
     jspg?: TJspg;
@@ -19,9 +19,11 @@ export interface CreateLibOptions<TJspg extends CoreJsPlayground> {
     dataDir: string;
     /** The root of `dataDir`: `'user'` (default) or a picked folder's id. */
     dataRoot?: string;
+    myTools?: TMyTools;
 }
 
-export function createLib<TJspg extends CoreJsPlayground = CoreJsPlayground>(opts: CreateLibOptions<TJspg>): MyLibNamespace<TJspg> {
+export function createLib<TJspg extends CoreJsPlayground = CoreJsPlayground, TMyTools extends MyToolsCoreType = MyToolsCoreType>(
+    opts: CreateLibOptions<TJspg, TMyTools>): MyLibCoreNamespace<TJspg> {
     const jspg = (opts.jspg ?? consoleJsPlayground) as TJspg;
     const data = createMyData(opts.dataDir, opts.dataRoot);
 
@@ -40,7 +42,7 @@ export function createLib<TJspg extends CoreJsPlayground = CoreJsPlayground>(opt
         s: getSrc,
         tb: getTabData,
         parseInput,
-        MyTools,
+        MyTools: opts.myTools ?? MyToolsCore,
         aw: <T>(val: T, callback: (val: T) => void): T => {
             callback(val);
             return val;
@@ -52,7 +54,7 @@ export function createLib<TJspg extends CoreJsPlayground = CoreJsPlayground>(opt
 
 /** Puts `$a` on `window`. A function already there (set before the lib loaded) is called with the new `$a` first, and
  * returning `false` from it keeps the lib from replacing it. Returns whether `$a` was installed. */
-export async function installLib($a: MyLibNamespace<any>, libPropName = "$a"): Promise<boolean> {
+export async function installLib($a: MyLibCoreNamespace<any>, libPropName = "$a"): Promise<boolean> {
     const $prevA = (window as any)[libPropName];
     let initialize = true;
 

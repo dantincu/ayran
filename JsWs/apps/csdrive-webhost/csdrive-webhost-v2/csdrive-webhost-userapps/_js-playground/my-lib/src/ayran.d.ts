@@ -217,11 +217,11 @@ declare global {
     console: AyranPlaygroundConsole
 
     /** Shows a prompt line in the output pane; resolves with the first key pressed (a bare modifier doesn't count). */
-    readKey(): Promise<AyranKeyEvent>
+    readKey(message?: string): Promise<AyranKeyEvent>
     /** Shows a one-line box in the output pane; resolves on Enter with what was typed. */
-    readLine(): Promise<string>
+    readLine(message?: string): Promise<string>
     /** Shows a multi-line box in the output pane; resolves on Shift+Enter with what was typed. */
-    readText(): Promise<string>
+    readText(message?: string): Promise<string>
 
     terminal: AyranTerminal
     panel: AyranCustomPanel
@@ -243,10 +243,16 @@ declare global {
     [member: string]: unknown
   }
 
+  /** `$a`. `TJspg` is the type of `jsPlayground` it was made with (`createLib`). */
+  interface MyLibNamespace extends MyLibCoreNamespace<AyranJsPlayground> {
+  }
+
   interface Window {
-    ayran?: AyranNamespace
+    ayran?: AyranNamespace;
+    $a?: MyLibNamespace
   }
 
   // eslint-disable-next-line no-var
-  var ayran: AyranNamespace | undefined
+  var ayran: AyranNamespace | undefined;
+  var $a: MyLibNamespace | undefined;
 }

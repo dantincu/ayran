@@ -1,8 +1,8 @@
 import { FileSource, type NoteRef } from "./notes";
 import { runTrmrk, type TrmrkOptions } from "./trmrk";
 
-const $wa = <T>(callback: ($a: MyLibNamespace) => T) => {
-    const $a = (window as any).$a as MyLibNamespace;
+const $wa = <T>(callback: ($a: MyLibCoreNamespace) => T) => {
+    const $a = (window as any).$a as MyLibCoreNamespace;
     return callback($a);
 }
 

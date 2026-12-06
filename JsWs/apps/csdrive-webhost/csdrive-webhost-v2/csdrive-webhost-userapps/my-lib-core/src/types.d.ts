@@ -1,6 +1,6 @@
 import { type FileSource, type FilenAccountInfo } from '@app/system/notes/sources'
 import type { ParsedInput, PgArgsType } from "./inputParser";
-import type { MyToolsType } from "./MyTools";
+import type { MyToolsCoreType } from "./MyToolsCore";
 
 export {}
 
@@ -88,7 +88,7 @@ declare global {
     type CoreConsole = import('./jspg').CoreConsole;
 
     /** `$a`. `TJspg` is the type of `jsPlayground` it was made with (`createLib`). */
-    interface MyLibNamespace<TJspg extends CoreJsPlayground = CoreJsPlayground> {
+    interface MyLibCoreNamespace<TJspg extends CoreJsPlayground = CoreJsPlayground, TMyTools extends MyTools = MyTools> {
         jspg: TJspg;
         t3i: TauriApi;
         myRemoteData: MyLibDataIntf<MyLibRemoteData>;
@@ -105,16 +105,16 @@ declare global {
         tb: (ti: number, callback?: (($tb: LocalTabData,
                 update: (data: LocalTabData) => Promise<void>) => Promise<LocalTabData | null | undefined | void>) | LocalTabData | null) => Promise<LocalTabData>;
         parseInput: (input: string) => ParsedInput;
-        MyTools: MyToolsType;
+        MyTools: TMyTools;
         aw: <T>(val: T, callback: (val: T) => void) => T;
         w: <TIn, TOut = any>(inVal: TIn, callback: (inVal: TIn) => TOut) => TOut;
         nullifyStr: (str: string) => string | null;
     }
     
     interface Window {
-      $a?: MyLibNamespace
+      $a?: MyLibCoreNamespace
     }
 
     // eslint-disable-next-line no-var
-    var $a: MyLibNamespace | undefined
+    var $a: MyLibCoreNamespace | undefined
 }

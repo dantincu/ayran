@@ -12,7 +12,9 @@ if (!jsPlayground) {
     throw new Error("my-lib runs in the JS Playground; anywhere else, load my-lib-core's own bundle.");
 }
 
-const $a = createLib<AyranJsPlayground>({ jspg: jsPlayground, dataDir: "jspg/my-lib" });
+import { MyTools, type MyToolsType } from "./MyTools";
+
+const $a = createLib<AyranJsPlayground, MyToolsType>({ jspg: jsPlayground, dataDir: "jspg/my-lib", myTools: MyTools });
 
 // Reading both data files now, as my-lib always has: a missing or broken one stops the profile at once.
 // await $a.myRemoteData.load();
