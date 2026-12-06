@@ -4,11 +4,16 @@ import { getTabData } from "./tabs";
 export class MyToolsCore {
     constructor(
         public readonly ti: number,
-        public readonly funcs: Record<string, (pgArgs: PgArgsType) => Promise<void | unknown>>) {
+        public readonly funcs: Record<string, (pgArgs: PgArgsType) => Promise<void | unknown>>,
+        public readonly prepFuncs: Record<string, (pgArgs: PgArgsType) => Promise<void | unknown>>) {
             this.funcs["cd"] = this.cd;
 
             for (let key of Object.keys(this.funcs)) {
                 this.funcs[key] = this.funcs[key].bind(this);
+            }
+
+            for (let key of Object.keys(this.prepFuncs)) {
+                this.prepFuncs[key] = this.prepFuncs[key].bind(this);
             }
         }
 
@@ -39,10 +44,17 @@ export class MyToolsCore {
         return retObj;
     }
 
-    async execute() {
+    async run() {
         const input = await $a!.jspg.readText("Type command to run:");
         const pgArgs = await this.pgArgs(input);
-        await this.funcs[pgArgs.$args.args[0] as string](pgArgs);
+
+        const [func, prepFunc] = (pgArgs.$args.args[0] as string).split(',');
+
+        if ((prepFunc ?? null) !== null) {
+            await this.prepFuncs[prepFunc](pgArgs);
+        }
+
+        await this.funcs[func](pgArgs);
     }
 
     async ls(pgArgs: PgArgsType) {

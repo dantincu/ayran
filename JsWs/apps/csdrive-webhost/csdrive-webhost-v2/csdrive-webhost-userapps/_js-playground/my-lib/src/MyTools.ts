@@ -3,9 +3,10 @@ import { MyToolsCore, PgArgsType } from "my-lib-core";
 export class MyTools extends MyToolsCore {
     constructor(
         ti: number,
-        funcs: Record<string, (pgArgs: PgArgsType) => Promise<void | unknown>>
+        funcs: Record<string, (pgArgs: PgArgsType) => Promise<void | unknown>>,
+        prepFuncs: Record<string, (pgArgs: PgArgsType) => Promise<void | unknown>>
     ) {
-        super(ti, funcs);
+        super(ti, funcs, prepFuncs);
     }
 
     async x(pgArgs: PgArgsType) {
