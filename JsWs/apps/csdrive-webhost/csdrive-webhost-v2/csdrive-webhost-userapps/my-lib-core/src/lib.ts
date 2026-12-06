@@ -5,6 +5,11 @@ import { createMyData } from './myData';
 import { notes } from './notes';
 import { n } from './myNotes';
 import { consoleJsPlayground, type CoreJsPlayground } from './jspg';
+import { getSrc } from './sources';
+import { getTabData } from './tabs';
+import { nullifyStr } from "./utils";
+import { parseInput } from "./inputParser";
+import { MyTools } from "./MyTools";
 
 export interface CreateLibOptions<TJspg extends CoreJsPlayground> {
     /** The `jsPlayground` the lib uses (`$a.jspg`, `$a.cons`, and where the commands ask their questions). Default: the
@@ -32,11 +37,16 @@ export function createLib<TJspg extends CoreJsPlayground = CoreJsPlayground>(opt
         n,
         tmp: {},
         cons: jspg.console,
+        s: getSrc,
+        tb: getTabData,
+        parseInput,
+        MyTools,
         aw: <T>(val: T, callback: (val: T) => void): T => {
             callback(val);
             return val;
         },
-        w: <TIn, TOut>(inVal: TIn, callback: (inVal: TIn) => TOut): TOut => callback(inVal)
+        w: <TIn, TOut>(inVal: TIn, callback: (inVal: TIn) => TOut): TOut => callback(inVal),
+        nullifyStr
     };
 }
 

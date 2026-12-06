@@ -25,7 +25,7 @@ async function createTabs(n, makeCode = (template) => template) {
 
 await createTabs(12, (template, i) => {
     template = template.replaceAll("// {!!}", [
-        `ti: ${i}`].join("\n  "));
+        `${i}`].join("\n  "));
     return template;
 });
 ```

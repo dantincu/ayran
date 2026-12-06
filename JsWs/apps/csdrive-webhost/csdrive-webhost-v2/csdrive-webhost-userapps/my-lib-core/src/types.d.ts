@@ -1,8 +1,13 @@
+import { type FileSource, type FilenAccountInfo } from '@app/system/notes/sources'
+import type { ParsedInput, PgArgsType } from "./inputParser";
+import type { MyToolsType } from "./MyTools";
+
 export {}
 
 declare global {
     /** The typed proxy over the app's backend API — see `src/t3i/`. */
     type TauriApi = import('./t3i').T3i;
+    type 
 
     interface FilesSource {
         id: string,
@@ -15,7 +20,7 @@ declare global {
         all: FilesSource[];
     }
 
-    interface MyDataCore {
+    interface MyDataCore extends Record<string, any> {
     }
 
     interface MyLibRemoteData extends MyDataCore {
@@ -27,9 +32,15 @@ declare global {
         p2: (string | number)[];
     }
 
+    interface LocalTabDefaultData {
+        si: number | null;
+        p: string;
+    }
+
     interface MyLibLocalData {
         tmp: any;
         s: MyFileSources;
+        df: LocalTabDefaultData;
     }
 
     type MyLibDataWithCallback<TData extends MyDataCore> = (
@@ -90,8 +101,14 @@ declare global {
         tmp: any;
         /** `jspg.console`. */
         cons: CoreConsole;
+        s: (srcIdx?: number | null) => Promise<FileSource>;
+        tb: (ti: number, callback?: (($tb: LocalTabData,
+                update: (data: LocalTabData) => Promise<void>) => Promise<LocalTabData | null | undefined | void>) | LocalTabData | null) => Promise<LocalTabData>;
+        parseInput: (input: string) => ParsedInput;
+        MyTools: MyToolsType;
         aw: <T>(val: T, callback: (val: T) => void) => T;
         w: <TIn, TOut = any>(inVal: TIn, callback: (inVal: TIn) => TOut) => TOut;
+        nullifyStr: (str: string) => string | null;
     }
     
     interface Window {
