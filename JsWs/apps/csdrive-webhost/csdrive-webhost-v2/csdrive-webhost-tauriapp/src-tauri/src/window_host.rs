@@ -556,6 +556,8 @@ mod platform {
         )
             .title(page.title())
             .inner_size(1024.0, 768.0)
+            // Shown by `window_geometry::restore_and_track`, once its remembered place and size are put back.
+            .visible(false)
             // Without this, wry hands the page the *real paths* of files dropped on it (Tauri's
             // drag-drop event) — and web apps never see a real path. Turning it off also lets the page
             // use HTML5 drag and drop, whose `File` objects carry no path.
@@ -566,6 +568,8 @@ mod platform {
         crate::page_dialogs::install(&window);
         // Keeps a bare Alt press from stealing focus to the window's own system menu (`window_accelerators.rs`).
         crate::window_accelerators::install(&window);
+        // Where this window was last time, if it has been open before (its key is its guid).
+        crate::window_geometry::restore_and_track(&window, guid);
 
         let app_for_event = app.clone();
         let guid_for_event = guid.to_string();

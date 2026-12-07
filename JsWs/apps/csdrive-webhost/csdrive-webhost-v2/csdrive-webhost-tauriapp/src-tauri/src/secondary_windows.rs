@@ -1122,6 +1122,7 @@ async fn delete_window_rows(pool: &SqlitePool, guid: &str) -> Vec<String> {
     let _ = sqlx::query("DELETE FROM secondary_windows WHERE guid = ?1").bind(guid).execute(pool).await;
     let _ = sqlx::query("DELETE FROM window_tags WHERE guid = ?1").bind(guid).execute(pool).await;
     let _ = sqlx::query("DELETE FROM window_state WHERE window_guid = ?1").bind(guid).execute(pool).await;
+    crate::window_geometry::forget(pool, guid).await;
     external
 }
 

@@ -45,6 +45,7 @@ mod user_action;
 mod user_events;
 mod video_transcode;
 mod window_accelerators;
+mod window_geometry;
 mod window_host;
 mod window_scripts;
 
@@ -594,6 +595,8 @@ pub fn run() {
             let main_window = main_window
             .title("Ayran CsDrive WebHost")
             .inner_size(1024.0, 768.0)
+            // Shown once its remembered place and size are put back (`window_geometry`, below, after the database).
+            .visible(false)
             // wry registers its own IDropTarget on the WebView2 child window (for OS
             // file drops) unless this is off, which prevents WebView2/Chromium's own
             // internal HTML5 drag-and-drop from ever receiving drag events on
@@ -626,6 +629,8 @@ pub fn run() {
             tauri::async_runtime::block_on(app_state::ensure_schema(&pool))?;
             tauri::async_runtime::block_on(filen::ensure_schema(&pool))?;
             tauri::async_runtime::block_on(picked_roots::ensure_schema(&pool))?;
+            tauri::async_runtime::block_on(window_geometry::ensure_schema(&pool))?;
+            tauri::async_runtime::block_on(window_geometry::load(&pool));
             tauri::async_runtime::block_on(logging::apply_persisted_level(&pool));
             app.manage(app_state::AppDbState { pool: pool.clone() });
             app.manage(secondary_windows::SecondaryWindowsState::new(pool));
@@ -645,6 +650,12 @@ pub fn run() {
             app.manage(tauri::async_runtime::block_on(files_cache::Cache::open(&layout::files_dir(&app_data_dir)))?);
 
             window_host::init(app.handle());
+            // Every window's maximized state, place and size, remembered (see the module doc).
+            #[cfg(desktop)]
+            {
+                window_geometry::start_writer(app.handle());
+                window_geometry::restore_and_track(&main_window, window_geometry::MAIN_KEY);
+            }
             appearance::init(app.handle());
             ayran_tags::init(app.handle());
             ayran_global::init(app.handle());

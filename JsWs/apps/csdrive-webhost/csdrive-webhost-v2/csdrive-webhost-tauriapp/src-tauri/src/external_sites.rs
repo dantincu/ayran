@@ -157,6 +157,7 @@ async fn delete_where(pool: &SqlitePool, column: &str, values: &[String]) -> Vec
             .unwrap_or_default();
         for guid in &guids {
             let _ = sqlx::query("DELETE FROM window_tags WHERE guid = ?1").bind(guid).execute(pool).await;
+            crate::window_geometry::forget(pool, guid).await;
         }
         let _ = sqlx::query(&format!("DELETE FROM external_pages WHERE {column} = ?1")).bind(value).execute(pool).await;
         deleted.extend(guids);
@@ -535,6 +536,8 @@ mod host {
         let window = WebviewWindowBuilder::new(app, guid, WebviewUrl::External(url.clone()))
             .title(url.as_str())
             .inner_size(1100.0, 800.0)
+            // Shown by `window_geometry::restore_and_track`, once its remembered place and size are put back.
+            .visible(false)
             .disable_drag_drop_handler()
             .on_navigation(|url| super::may_navigate_to(url))
             .on_new_window(|_url, _features| NewWindowResponse::Deny)
@@ -554,6 +557,7 @@ mod host {
         // An external web site's `alert`/`confirm`/`prompt` follow the prompt rules too (`page_dialogs.rs`).
         crate::page_dialogs::install(&window);
         crate::window_accelerators::install(&window);
+        crate::window_geometry::restore_and_track(&window, guid);
 
         window.on_window_event(move |event| {
             if let WindowEvent::Destroyed = event {

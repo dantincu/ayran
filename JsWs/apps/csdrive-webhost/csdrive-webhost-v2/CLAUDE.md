@@ -2842,6 +2842,45 @@ Verified live the same way (the real rebuilt-and-reinstalled production app, `--
 
 Verified live (isolated data folder, desktop, real CDP, a fresh Notes window each time): a plain case first — root → `/999-ParentNote`, **Go back** → correctly back at root — then the scenario that broke the first design: root → `/999-ParentNote` (a real navigation step inside the file manager) → `Notes home` (leaving it with that step un-popped) → **Go back** → correctly back at the file manager, not stuck on Home — → **Go back** again → correctly back at root, the earlier step still intact and still poppable, no stale-closure error, no silent no-op. The admin-app's own `show_top_bar` was used to reveal `NotesTopBar` for this fresh, unconfigured test window at each step (its tab-level persisted-hidden override has to be set once per tab/view before the button is reachable — not itself a bug, just this window's own starting state in an isolated instance with no prior configuration).
 
+## Windows remember where they were (`window_geometry.rs`)
+
+**Asked for directly: every window the app opens — the admin-app's main window included — remembers whether it was
+maximized, and its position on the screen and its size when not maximized.** Covered: the main window (key `main`),
+every web app's and system app's window (key: its entry's guid, so a suspended window comes back where it was) and
+every external web site's window (its guid). Not the windows that show a page's own `alert`/`confirm`/`prompt`
+(`page_dialogs.rs`): they're placed over the window that asked and gone once answered. A brand-new window of an app
+starts at the default size, as before — it has no entry yet. Desktop only; on Android every window is a full-screen
+activity.
+
+**Stored in `data.db`** (`window_geometry`: key, x, y, width, height, maximized), read once at startup into memory,
+because windows are built synchronously; moving or resizing updates memory at once and a background task writes what
+changed every half second (a drag raises an event per pixel). A window that closes writes its own row at once
+(`block_on` in its `Destroyed` handler, on the main thread), so quitting right after moving a window loses nothing.
+The row goes with its entry (`secondary_windows::delete_window_rows`, `external_sites::delete_where`), like
+`window_state`.
+
+**Every window is built hidden** (`.visible(false)`) and shown by `window_geometry::restore_and_track` once its saved
+place is put back, so it never flashes at the default place first. The main window is built before the database
+opens (see "the main window is built first"), so it stays hidden until right after the pool is managed.
+
+**On Windows the rectangle is the OS's own "normal" rectangle** (`GetWindowPlacement`/`SetWindowPlacement`, the outer
+rectangle, frame included; Cargo feature `Win32_UI_WindowsAndMessaging`), read whatever state the window is in. A
+first version read the window's position and size on every move/resize and skipped them while maximized — and saved
+the *maximized* rectangle as the normal one, found live: Windows reports the move to the maximized position before the
+window reports being maximized. The placement doesn't depend on that order. It's put back with `showCmd = SW_HIDE`, so
+the window stays hidden until `show()`, and Windows itself moves a window that would be entirely off every screen
+back onto one. Other desktops use the outer position and inner size, keep them while maximized, skip minimized, and
+only use a saved position whose top edge is still on a screen (`on_a_screen`, Rust-tested).
+
+Verified live (isolated debug instance, real Win32 `MoveWindow`/`ShowWindow`/`WM_CLOSE` on its windows only, found
+by the debug exe's path): the main window moved to 300,200 (900×650) and the JS Playground to 400,120 (1000×700),
+then maximized; the rows held those normal rectangles plus the flag; after closing and restarting the app the main
+window came back at 300,200 (900×650), and the reopened JS Playground came back maximized and un-maximized to exactly
+400,120 (1000×700). Then the main window maximized, closed and restarted: it came back maximized, and un-maximized to
+300,200 (900×650). Rust-tested: saving, loading and forgetting a row; the on-a-screen check with one and two screens.
+**Not exercised live**: an external web site's window (the same `restore_and_track` call as the others), a second
+monitor, and macOS/Linux.
+
 ## Tags
 
 Tags (`window_tags` table) are not specific to windows: `guid` is any opaque id — a window, tab group, tab, or, in the Files tab, a file-manager root (keyed `root:<rootId>`, e.g. `root:user`; picked roots are remembered and keyed by their opaque id, so their tags persist with them; forgetting a root leaves its tags in the database, and they reappear if the same folder is picked again). **Everywhere tags appear they must be editable and sortable**, which is why every place renders them through the one shared `components/Tags.tsx` `TagList` component rather than its own markup: click a badge to edit its text/colors, drag badges (or use the arrows in the edit dialog) to reorder, × to remove. Backend commands: `list_tags`, `add_window_tag`, `update_window_tag`, `reorder_window_tags`, `remove_window_tag`; order is the `sort_order` column (new tags go last). Any new place that shows tags should use `TagList` too.
