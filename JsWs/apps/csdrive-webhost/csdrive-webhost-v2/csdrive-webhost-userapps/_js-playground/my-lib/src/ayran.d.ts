@@ -105,7 +105,7 @@ declare global {
     focus(): void
   }
 
-  type AyranLayoutMode = 'grid' | 'row'
+  type AyranLayoutMode = 'grid' | 'row' | 'columns'
   type AyranColumnHidden = 'none' | 'left' | 'right'
   type AyranRowHidden = 'none' | 'top' | 'bottom'
   type AyranDividerHidden = 'none' | 'left' | 'right'
@@ -139,12 +139,38 @@ declare global {
     pressRightArrow(divider: AyranDivider): void
   }
 
-  /** The four panels' layout. Both modes' controls work whichever mode is showing. */
+  /**
+   * The three-column layout: the editor over the terminal on the left, the output in the middle, the custom
+   * panel on the right. The `press…Arrow` calls do exactly what clicking that arrow does.
+   */
+  interface AyranColumnsLayout {
+    getState(): {
+      rowHidden: AyranRowHidden
+      rowSplit: number
+      hidden: [AyranDividerHidden, AyranDividerHidden]
+      weights: [number, number, number]
+    }
+    /** The editor (top) and the terminal (bottom) of the left column. */
+    setRowHidden(value: AyranRowHidden): void
+    /** The editor's share of the left column's height, clamped to 0.1–0.9. */
+    setRowSplit(fraction: number): void
+    pressUpArrow(): void
+    pressDownArrow(): void
+    /** One weight per column, left to right. */
+    setWeights(weights: [number, number, number]): void
+    /** Divider 0 is between the left and middle columns, 1 between the middle and right ones. */
+    setDividerHidden(divider: 0 | 1, value: AyranDividerHidden): void
+    pressLeftArrow(divider: 0 | 1): void
+    pressRightArrow(divider: 0 | 1): void
+  }
+
+  /** The four panels' layout. Every mode's controls work whichever mode is showing. */
   interface AyranLayout {
     getMode(): AyranLayoutMode
     setMode(mode: AyranLayoutMode): void
     grid: AyranGridLayout
     row: AyranRowLayout
+    columns: AyranColumnsLayout
   }
 
   /** One playground tab, as `tabs.list()` describes it. */

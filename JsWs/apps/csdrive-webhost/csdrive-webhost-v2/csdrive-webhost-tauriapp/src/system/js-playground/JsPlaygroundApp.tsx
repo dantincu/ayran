@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
-import { ArrowLeft, Columns3, Eraser, FileCode2, HelpCircle, LayoutGrid, Layers, List, Pencil, Play, RotateCcw, Save, Undo2 } from 'lucide-react'
+import { ArrowLeft, Columns3, Columns4, Eraser, FileCode2, HelpCircle, LayoutGrid, Layers, List, Pencil, Play, RotateCcw, Save, Undo2 } from 'lucide-react'
 import CodeEditor from '../../components/CodeEditor'
 import type { CodeEditorHandle } from '../../components/CodeEditor'
 import ConsoleValue from '../../components/ConsoleValue'
@@ -20,7 +20,7 @@ import TerminalPanel from './TerminalPanel'
 import { asTerminalSnapshot } from './TerminalPanel'
 import type { TerminalHandle, TerminalKeyEvent, TerminalSnapshot } from './TerminalPanel'
 import FourPanelGrid from './FourPanelGrid'
-import type { ColHidden, DividerHidden, FourPanelGridHandle, FourPanelLayoutState, RowHidden } from './FourPanelGrid'
+import type { ColHidden, DividerHidden, FourPanelGridHandle, FourPanelLayoutState, LayoutMode, RowHidden } from './FourPanelGrid'
 import { isTabDirty, loadPlaygroundTabs, makeBlankTab, sanitizeTabName, savePlaygroundTabs, type PlaygroundTabsState, type SavedLocation } from './playgroundTabs'
 import { fileNameForTabName, getSaveDirectory, listSavedFiles, readDefaultTemplate, pickNewSaveDirectory, readSavedFile, renameSavedFile, savedFileExists, writeSavedFile, type SaveLocation } from './saveDirectory'
 import TabsModal from './TabsModal'
@@ -34,6 +34,12 @@ import TemplatesModal from './TemplatesModal'
  * shape, under its own key so loading one doesn't have to wait on the other. Per **tab** (`lib/currentTabState.ts`),
  * like everything else this page persists. */
 const LAYOUT_KEY = 'jsPlayground.layout'
+/** The toolbar's layout button goes round the three layouts; for each one, what pressing it switches to. */
+const NEXT_LAYOUT: Record<LayoutMode, { mode: LayoutMode; icon: typeof LayoutGrid; label: string }> = {
+  grid: { mode: 'row', icon: Columns4, label: 'Switch to a single row of panels' },
+  row: { mode: 'columns', icon: Columns3, label: 'Switch to three columns (the editor over the terminal, then the output, then the custom panel)' },
+  columns: { mode: 'grid', icon: LayoutGrid, label: 'Switch to the 2×2 grid of panels' },
+}
 // Each playground tab's terminal contents (`TerminalSnapshot`, by tab id), saved like its unsaved code.
 const TERMINALS_KEY = 'jsPlayground.terminals'
 /** Written a moment after the last keystroke, the same debounce (and reasoning — a keystroke shouldn't
@@ -261,7 +267,7 @@ export default function JsPlaygroundApp() {
   // Mirrors `FourPanelGrid`'s own `mode` purely so the toolbar's own toggle button (below) can show which
   // mode a click would switch *to* — `FourPanelGrid` itself remains the one source of truth; this is kept
   // in step by `handleLayoutChange` (below), the same notification that already drives the debounced save.
-  const [layoutMode, setLayoutMode] = useState<'grid' | 'row'>('grid')
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>('grid')
   // One pending `resolve` per still-unanswered prompt entry, keyed by the entry's own id — a plain ref, not
   // state: nothing about the resolve function itself is ever rendered, only looked up once, when its entry
   // is finally answered.
@@ -481,7 +487,7 @@ export default function JsPlaygroundApp() {
     // attached yet).
     const layout = {
       getMode: () => gridRef.current?.getMode() ?? 'grid',
-      setMode: (value: 'grid' | 'row') => gridRef.current?.setMode(value),
+      setMode: (value: LayoutMode) => gridRef.current?.setMode(value),
       grid: {
         getState: () => gridRef.current?.grid.getState() ?? { colHidden: 'none' as ColHidden, rowHidden: 'none' as RowHidden, colSplit: 0.5, rowSplit: 0.5 },
         setColumnHidden: (value: ColHidden) => gridRef.current?.grid.setColumnHidden(value),
@@ -499,6 +505,23 @@ export default function JsPlaygroundApp() {
         setDividerHidden: (divider: 0 | 1 | 2, value: DividerHidden) => gridRef.current?.row.setDividerHidden(divider, value),
         pressLeftArrow: (divider: 0 | 1 | 2) => gridRef.current?.row.pressLeftArrow(divider),
         pressRightArrow: (divider: 0 | 1 | 2) => gridRef.current?.row.pressRightArrow(divider),
+      },
+      columns: {
+        getState: () =>
+          gridRef.current?.columns.getState() ?? {
+            rowHidden: 'none' as RowHidden,
+            rowSplit: 0.5,
+            hidden: ['none', 'none'] as [DividerHidden, DividerHidden],
+            weights: [1, 1, 1] as [number, number, number],
+          },
+        setRowHidden: (value: RowHidden) => gridRef.current?.columns.setRowHidden(value),
+        setRowSplit: (fraction: number) => gridRef.current?.columns.setRowSplit(fraction),
+        pressUpArrow: () => gridRef.current?.columns.pressUpArrow(),
+        pressDownArrow: () => gridRef.current?.columns.pressDownArrow(),
+        setWeights: (weights: [number, number, number]) => gridRef.current?.columns.setWeights(weights),
+        setDividerHidden: (divider: 0 | 1, value: DividerHidden) => gridRef.current?.columns.setDividerHidden(divider, value),
+        pressLeftArrow: (divider: 0 | 1) => gridRef.current?.columns.pressLeftArrow(divider),
+        pressRightArrow: (divider: 0 | 1) => gridRef.current?.columns.pressRightArrow(divider),
       },
     }
     const configuredLog = (kind: OutputKind, items: unknown) => {
@@ -1179,10 +1202,11 @@ export default function JsPlaygroundApp() {
           Run
         </button>
         <IconButton icon={Eraser} label="Clear the output" onClick={() => setEntriesByTab((prev) => ({ ...prev, [activeTab.id]: [] }))} disabled={activeEntries.length === 0} />
+        {/* Goes round the three layouts: grid → row → columns → grid; the icon and label are the next one's. */}
         <IconButton
-          icon={layoutMode === 'grid' ? Columns3 : LayoutGrid}
-          label={layoutMode === 'grid' ? 'Switch to a single row of panels' : 'Switch to the 2×2 grid of panels'}
-          onClick={() => gridRef.current?.setMode(layoutMode === 'grid' ? 'row' : 'grid')}
+          icon={NEXT_LAYOUT[layoutMode].icon}
+          label={NEXT_LAYOUT[layoutMode].label}
+          onClick={() => gridRef.current?.setMode(NEXT_LAYOUT[layoutMode].mode)}
         />
         <span
           className="js-playground-tab-name"
@@ -1529,9 +1553,10 @@ export default function JsPlaygroundApp() {
               isolation either: a <code>&lt;style&gt;</code> tag anywhere, this panel included, affects the whole page.
             </li>
             <li>
-              <code>{ayranName}.jsPlayground.layout</code> — the panel layout the strips between the panels already offer, as calls. Two modes:{' '}
-              <code>getMode()</code> (<code>'grid'</code> or <code>'row'</code>) and <code>setMode(mode)</code> switch between the 2×2 grid and all 4
-              panels side by side in one row — the toolbar's own grid/row button does the same thing. <code>layout.grid</code>:{' '}
+              <code>{ayranName}.jsPlayground.layout</code> — the panel layout the strips between the panels already offer, as calls. Three modes:{' '}
+              <code>getMode()</code> (<code>'grid'</code>, <code>'row'</code> or <code>'columns'</code>) and <code>setMode(mode)</code> switch between the
+              2×2 grid, all 4 panels side by side in one row, and three columns (the editor over the terminal, then the output, then the custom
+              panel) — the toolbar's layout button goes round the same three. <code>layout.grid</code>:{' '}
               <code>getState()</code> (<code>{'{ colHidden, rowHidden, colSplit, rowSplit }'}</code>), <code>setColumnHidden('none'|'left'|'right')</code>,{' '}
               <code>setRowHidden('none'|'top'|'bottom')</code>, <code>setColumnSplit(fraction)</code>, <code>setRowSplit(fraction)</code> (each 0–1), and{' '}
               <code>pressLeftArrow()</code> / <code>pressRightArrow()</code> / <code>pressUpArrow()</code> / <code>pressDownArrow()</code> — literally the
@@ -1539,7 +1564,12 @@ export default function JsPlaygroundApp() {
               <code>{'{ hidden: [d0,d1,d2], weights: [w0,w1,w2,w3] }'}</code>), <code>setWeights([w0,w1,w2,w3])</code>,{' '}
               <code>setDividerHidden(divider, 'none'|'left'|'right')</code>, and <code>pressLeftArrow(divider)</code> / <code>pressRightArrow(divider)</code>{' '}
               (<code>divider</code> is <code>0</code>, <code>1</code> or <code>2</code> — between panels 0↔1, 1↔2, 2↔3) — the same cycle rule, scoped to
-              one divider's own two neighbors instead of a whole half of the grid.
+              one divider's own two neighbors instead of a whole half of the grid. <code>layout.columns</code>: <code>getState()</code> (
+              <code>{'{ rowHidden, rowSplit, hidden: [d0,d1], weights: [w0,w1,w2] }'}</code>); <code>setRowHidden('none'|'top'|'bottom')</code>,{' '}
+              <code>setRowSplit(fraction)</code>, <code>pressUpArrow()</code> / <code>pressDownArrow()</code> for the editor and the terminal in the left
+              column; <code>setWeights([w0,w1,w2])</code>, <code>setDividerHidden(divider, 'none'|'left'|'right')</code> and{' '}
+              <code>pressLeftArrow(divider)</code> / <code>pressRightArrow(divider)</code> for the columns (<code>divider</code> <code>0</code> or{' '}
+              <code>1</code>; collapsing the left column hides the editor and the terminal together).
             </li>
           </ul>
           <p className="muted">

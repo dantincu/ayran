@@ -522,6 +522,11 @@
 /* The one crossing cell neither axis's own collapse ever hides — no button of its own any more (all four
    moved onto their own plain segment above, each fitting perfectly within it); kept only as a plain,
    draggable connector square so the divider still reads as one unbroken line through the center. */
+/* Columns mode's strip between the editor and the terminal holds both arrows (up, down) side by side. */
+.js-playground-strip-pair {
+  gap: 4px;
+}
+
 .js-playground-strip-cluster {
   border: 1px solid var(--border);
   cursor: default;

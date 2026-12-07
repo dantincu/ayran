@@ -5242,6 +5242,39 @@ cleanup SQL itself running against a real, populated row on tab/group/window del
 Rust tests above, which exercise the exact `DELETE FROM tab_state` statements each of the three call sites
 now runs, rather than a redundant direct-database check on top of an already-covered code path.
 
+## A third layout: three columns
+
+**Asked for directly: the editor and the terminal in the left column, the output pane in the middle one, the custom
+panel in the right one — every panel still collapsible and resizable, the editor and terminal vertically, the other
+two horizontally.** `FourPanelGrid.tsx`'s `LayoutMode` is now `'grid' | 'row' | 'columns'`. Columns mode is a
+5×3 CSS grid: columns `left | strip | middle | strip | right`, rows `editor | strip | terminal`, where only the left
+column uses the three rows (the output and custom panel cells span `gridRow: '1 / 4'`). Its own state,
+`ColumnsModeState` (`{ rowHidden, rowSplit, hidden: [d0, d1], weights: [w0, w1, w2] }`), sits beside `grid`/`row` in
+`FourPanelLayoutState`, so it's persisted per tab with the rest; a layout saved before this mode existed has no
+`columns` and each field falls back to its default. The cell *contents* are still the same mounted elements in all
+three modes — only their `gridColumn`/`gridRow` change — so switching keeps Monaco's buffer and the terminal as they were.
+
+**The controls reuse the two existing mechanisms.** The strip between the editor and the terminal (left column only)
+holds an up and a down arrow side by side (`.js-playground-strip-pair`) and drags `rowSplit` — grid mode's up/down cycle
+and fraction drag, on its own state. The two full-height dividers between the columns each hold a left/right pair and
+drag weight between their two neighbors — row mode's per-divider cycle and weight transfer, over three columns
+(`columnVisible`). Collapsing the left column (divider 0's left arrow) hides the editor and the terminal together. As in
+the other modes, a strip can't be dragged while one of its sides is collapsed, and `frTracks` still turns a lone
+remaining track into `1fr`.
+
+**The toolbar's layout button now goes round the three** (grid → row → columns → grid; `NEXT_LAYOUT` in
+`JsPlaygroundApp.tsx`), its icon and label naming the next one (`Columns4`, `Columns3`, `LayoutGrid`).
+`jsPlayground.layout` gained `columns` (`getState`, `setRowHidden`, `setRowSplit`, `pressUpArrow`/`pressDownArrow`,
+`setWeights([w0,w1,w2])`, `setDividerHidden(0|1, …)`, `pressLeftArrow(0|1)`/`pressRightArrow(0|1)`), and `setMode`
+accepts `'columns'` (an unknown mode is ignored); the in-app help and my-lib's `ayran.d.ts` (`AyranColumnsLayout`) say so.
+
+Verified live (isolated debug instance, real CDP clicks and drags): the three columns measured 328px each with the
+editor and terminal 349px each; every arrow followed the cycle rule (editor, then terminal, collapsed; the left column,
+the custom panel, then the output collapsed, each restoring on the opposite arrow); dragging the editor/terminal strip
+down 100px grew the editor to 442px, dragging the right divider 120px left shrank the output by 120px and grew the
+custom panel by as much; a drag with the editor collapsed did nothing; the toolbar button went columns → grid → row →
+columns; the columns state came back after a reload; grid and row mode measured as before. `npx tsc -b` clean.
+
 ## 20px strips, a rearranged grid-mode cluster, the terminal's default typing, and its own default colors
 
 Two more asks from the same todo file.
