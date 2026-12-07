@@ -19,24 +19,18 @@ export class MyToolsCore {
 
     d: Record<string, any> = {};
 
-    df: LocalTabDefaultData = {} as LocalTabDefaultData;
-
     tb(callback?: (($tb: LocalTabData, update: (data: LocalTabData) => Promise<void>) => Promise<LocalTabData | null | undefined | void>) | LocalTabData | null) {
         return $a!.tb(this.ti, callback) ;
     }
 
-    p($tb: LocalTabData) {
-        const $p = ($tb as any)[this.df.p];
+    p($tb: LocalTabData, $ld: MyLibLocalData) {
+        const $p = ($tb as any)[$ld.df.p];
         return $p as (string | number)[];
     }
 
-    async init() {
-        const data = await $a!.ld();
-        this.df = data.df;
-    }
-
     async toPgArgs($args: ParsedInput) {
-        const $si = ($args.named.si as number) ?? this.df.si;
+        const $ld = await $a!.ld();
+        const $si = ($args.named.si as number) ?? $ld.df.si;
         const $s = await $a!.s($si);
 
         return ({ $si, $s, $args });
@@ -63,7 +57,8 @@ export class MyToolsCore {
     async ls(pgArgs: PgArgsType) {
         const { $s } = pgArgs;
         const $tb = await this.tb();
-        const $p = this.p($tb);
+        const $ld = await $a!.ld();
+        const $p = this.p($tb, $ld);
         const notes = await $a!.n.list($s, $p.join("/"));
         return notes;
     }
@@ -74,7 +69,8 @@ export class MyToolsCore {
         const newPath = newPathStr.split('/').filter(s => s.length);
 
         const $tb = await this.tb();
-        const $p = this.p($tb);
+        const $ld = await $a!.ld();
+        const $p = this.p($tb, $ld);
 
         if (newPathStr.startsWith("/")) {
             $p.splice(0, $p.length, ...newPath);
