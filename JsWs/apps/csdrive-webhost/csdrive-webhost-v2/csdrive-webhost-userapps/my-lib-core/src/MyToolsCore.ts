@@ -25,6 +25,11 @@ export class MyToolsCore {
         return $a!.tb(this.ti, callback) ;
     }
 
+    p($tb: LocalTabData) {
+        const $p = ($tb as any)[this.df.p];
+        return $p as (string | number)[];
+    }
+
     async init() {
         const data = await $a!.ld();
         this.df = data.df;
@@ -33,10 +38,8 @@ export class MyToolsCore {
     async toPgArgs($args: ParsedInput) {
         const $si = ($args.named.si as number) ?? this.df.si;
         const $s = await $a!.s($si);
-        const $tb = await getTabData(this.ti);
-        const $p = ($tb as any)[($args.named.p as string) ?? this.df.p];
 
-        return ({ $si, $s, $tb, $p, $args });
+        return ({ $si, $s, $args });
     }
 
     async pgArgs(input: string) {
@@ -58,29 +61,38 @@ export class MyToolsCore {
     }
 
     async ls(pgArgs: PgArgsType) {
-        const { $s, $p } = pgArgs;
+        const { $s } = pgArgs;
+        const $tb = await this.tb();
+        const $p = this.p($tb);
         const notes = await $a!.n.list($s, $p.join("/"));
         return notes;
     }
 
     async cd(pgArgs: PgArgsType) {
-        const { $tb, $p, $args } = pgArgs;
-        const newPath = ($args.args[1] as string ?? "").split('/');
+        const { $args } = pgArgs;
+        const newPathStr = $args.args[1] as string ?? "";
+        const newPath = newPathStr.split('/').filter(s => s.length);
 
-        for (let i = 0; i < newPath.length; i++) {
-            const newDir = newPath[i];
+        const $tb = await this.tb();
+        const $p = this.p($tb);
 
-            if (newDir.length > 1 && newDir !== ".") {
-              if (newDir === "..") {
-                $p.splice(-1, 1);
-              } else {
-                $p.push(newDir);
-              }
-              
-              await this.tb($tb);
+        if (newPathStr.startsWith("/")) {
+            $p.splice(0, $p.length, ...newPath);
+        } else {
+            for (let i = 0; i < newPath.length; i++) {
+                const newDir = newPath[i];
+
+                if (newDir !== ".") {
+                  if (newDir === "..") {
+                    $p.splice(-1, 1);
+                  } else {
+                    $p.push(newDir);
+                  }
+                }
             }
         }
-        
+                  
+        await this.tb($tb);
         let _ = await this.ls(pgArgs);
     }
 }

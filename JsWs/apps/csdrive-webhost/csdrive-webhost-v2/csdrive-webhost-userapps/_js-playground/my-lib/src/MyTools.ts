@@ -20,8 +20,10 @@ export class MyTools extends MyToolsCore {
     }
 
     async x(pgArgs: PgArgsType) {
-      const {$s, $tb} = pgArgs;
-      await $a!.n.cmd.trmrk.run($s, $tb.p1.join("/"), $a!.jspg.terminal.getText());
+        const { $s } = pgArgs;
+        const $tb = await this.tb();
+        const $p = this.p($tb);
+        await $a!.n.cmd.trmrk.run($s, $p.join("/"), $a!.jspg.terminal.getText());
     }
 }
 
