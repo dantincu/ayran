@@ -1,12 +1,22 @@
 import { MyToolsCore, PgArgsType } from "my-lib-core";
 
+export const getActiveTabIdx = () => {
+    const activeId = $a!.jspg.tabs.getActiveId()!;
+    const tabsArr = $a!.jspg.tabs.list();
+    const tab = tabsArr.find(tab => tab.id === activeId)!;
+    const tabName = tab.name;
+    const nameIdxPart = tabName.split('.')[0];
+    const tabIdx = parseInt(nameIdxPart);
+    return tabIdx;
+}
+
 export class MyTools extends MyToolsCore {
     constructor(
-        ti: number,
         funcs: Record<string, (pgArgs: PgArgsType) => Promise<void | unknown>>,
         prepFuncs: Record<string, (pgArgs: PgArgsType) => Promise<void | unknown>>
     ) {
-        super(ti, funcs, prepFuncs);
+        super(funcs, prepFuncs);
+        this.ti = getActiveTabIdx();
     }
 
     async x(pgArgs: PgArgsType) {

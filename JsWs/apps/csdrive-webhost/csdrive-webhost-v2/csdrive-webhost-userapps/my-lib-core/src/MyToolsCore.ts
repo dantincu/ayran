@@ -2,20 +2,20 @@ import { parseInput, ParsedInput } from "./inputParser";
 import { getTabData } from "./tabs";
 
 export class MyToolsCore {
-    constructor(
-        public readonly ti: number,
-        public readonly funcs: Record<string, (pgArgs: PgArgsType) => Promise<void | unknown>>,
-        public readonly prepFuncs: Record<string, (pgArgs: PgArgsType) => Promise<void | unknown>>) {
-            this.funcs["cd"] = this.cd;
+    constructor(public readonly funcs: Record<string, (pgArgs: PgArgsType) => Promise<void | unknown>>,
+            public readonly prepFuncs: Record<string, (pgArgs: PgArgsType) => Promise<void | unknown>>) {
+        this.funcs["cd"] = this.cd;
 
-            for (let key of Object.keys(this.funcs)) {
-                this.funcs[key] = this.funcs[key].bind(this);
-            }
-
-            for (let key of Object.keys(this.prepFuncs)) {
-                this.prepFuncs[key] = this.prepFuncs[key].bind(this);
-            }
+        for (let key of Object.keys(this.funcs)) {
+            this.funcs[key] = this.funcs[key].bind(this);
         }
+
+        for (let key of Object.keys(this.prepFuncs)) {
+            this.prepFuncs[key] = this.prepFuncs[key].bind(this);
+        }
+    }
+
+    ti = -1;
 
     d: Record<string, any> = {};
 
