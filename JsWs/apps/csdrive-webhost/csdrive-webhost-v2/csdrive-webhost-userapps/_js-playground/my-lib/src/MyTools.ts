@@ -17,6 +17,7 @@ export class MyToolsImpl extends MyToolsCoreImpl {
     ) {
         super(funcs, prepFuncs);
         this.ti = getActiveTabIdx();
+        this.funcs["x"] = this.x.bind(this);
     }
 
     async x(pgArgs: PgArgsType) {

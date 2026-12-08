@@ -4,6 +4,8 @@ export class MyToolsCoreImpl {
     constructor(public readonly funcs: Record<string, (pgArgs: PgArgsType) => Promise<void | unknown>>,
             public readonly prepFuncs: Record<string, (pgArgs: PgArgsType) => Promise<void | unknown>>) {
         this.funcs["cd"] = this.cd;
+        this.funcs["o"] = this.o;
+        this.funcs["ls"] = this.ls;
 
         for (let key of Object.keys(this.funcs)) {
             this.funcs[key] = this.funcs[key].bind(this);
@@ -62,16 +64,8 @@ export class MyToolsCoreImpl {
         return notes;
     }
 
-    async cd(pgArgs: PgArgsType) {
-        const { $args } = pgArgs;
-        const newPathStr = $args.args[1] as string ?? "";
-        const newPath = newPathStr.split('/').filter(s => s.length);
-
-        const $tb = await this.tb();
-        const $ld = await $a!.ld();
-        const $p = this.p($tb, $ld);
-
-        if (newPathStr.startsWith("/")) {
+    joinPath($p: (string | number)[], newPath: (string | number)[]) {
+        if (newPath[0] === "/") {
             $p.splice(0, $p.length, ...newPath);
         } else {
             for (let i = 0; i < newPath.length; i++) {
@@ -86,9 +80,33 @@ export class MyToolsCoreImpl {
                 }
             }
         }
-                  
+    }
+
+    async cd(pgArgs: PgArgsType) {
+        const { $args } = pgArgs;
+        const newPathStr = $args.args[1] as string ?? "";
+        const newPath = newPathStr.split('/').filter(s => s.length);
+
+        const $tb = await this.tb();
+        const $ld = await $a!.ld();
+        const $p = this.p($tb, $ld);
+        this.joinPath($p, newPath);
+
         await this.tb($tb);
         let _ = await this.ls(pgArgs);
+    }
+
+    async o(pgArgs: PgArgsType) {
+        const { $args, $s } = pgArgs;
+        const newPathStr = $args.args[1] as string ?? "";
+        const newPath = newPathStr.split('/').filter(s => s.length);
+        
+        const $tb = await this.tb();
+        const $ld = await $a!.ld();
+        const $p = [...this.p($tb, $ld)];
+        this.joinPath($p, newPath);
+
+        await $a!.n.openNoteEditor($s, $p.join("/"));
     }
 }
 
