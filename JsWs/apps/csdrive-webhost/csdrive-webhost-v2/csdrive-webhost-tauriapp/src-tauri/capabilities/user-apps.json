@@ -42,6 +42,7 @@
     "allow-reload-secondary-window",
     "allow-reload-tab",
     "allow-set-top-bar-hidden",
+    "allow-hosted-top-bar-info",
     "allow-window-go-back",
     "allow-focus-admin-window",
     "allow-video-transcode-begin",

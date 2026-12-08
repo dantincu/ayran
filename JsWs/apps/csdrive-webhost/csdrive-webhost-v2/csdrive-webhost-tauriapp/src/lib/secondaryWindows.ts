@@ -168,8 +168,9 @@ export async function listSecondaryWindows(kind: WindowKind): Promise<SecondaryW
 }
 
 /** `relativePath` is the html file for a user app, the app's id (or `system:<id>`) for a system app. */
-export async function openNewSecondaryWindow(kind: WindowKind, relativePath: string): Promise<SecondaryWindowRecord> {
-  return invoke<SecondaryWindowRecord>('open_new_secondary_window', { kind, relativePath })
+/** Opens a new window of an app; `resourceId` (`<relativePath>?…`), when given, is the place its first tab starts at. */
+export async function openNewSecondaryWindow(kind: WindowKind, relativePath: string, resourceId?: string): Promise<SecondaryWindowRecord> {
+  return invoke<SecondaryWindowRecord>('open_new_secondary_window', { kind, relativePath, resourceId: resourceId ?? null })
 }
 
 /** Registers a new entry in a group without opening a window for it — open it later with reopenSecondaryWindow. */

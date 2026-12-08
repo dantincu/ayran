@@ -19,7 +19,7 @@ const TAURI_GLOBAL: &str = include_str!(concat!(env!("OUT_DIR"), "/tauri-global.
 
 /// The whole script, in the order it must run: the internals first, then the API built on them, then the freeze.
 pub fn script() -> String {
-    format!("{BRIDGE}\n{TAURI_GLOBAL}\n{FROZEN_ADDRESS_INIT_SCRIPT}\n")
+    format!("{BRIDGE}\n{TAURI_GLOBAL}\n{FROZEN_ADDRESS_INIT_SCRIPT}\n{}\n", crate::hosted_top_bar::script())
 }
 
 const TAG: &str = "<script src=\"/@csdrive/window.js\"></script>";

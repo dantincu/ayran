@@ -99,8 +99,10 @@ export const tabs = {
 
 export const windows = {
   list: (kind?: WindowKind) => invoke<SecondaryWindowRecord[]>('list_secondary_windows', { kind: kind ?? null }),
-  /** `relativePath`: an html file of the user folder, or `system:<id>` for a system app. */
-  open: (relativePath: string, kind: WindowKind = 'user') => invoke<SecondaryWindowRecord>('open_new_secondary_window', { relativePath, kind }),
+  /** `relativePath`: an html file of the user folder, or `system:<id>` for a system app. `resourceId`
+   * (`<relativePath>?…`): the place the first tab starts at. */
+  open: (relativePath: string, kind: WindowKind = 'user', resourceId?: string | null) =>
+    invoke<SecondaryWindowRecord>('open_new_secondary_window', { relativePath, kind, resourceId: resourceId ?? null }),
   /** An entry without a window (shows as suspended). */
   addEntry: (relativePath: string, kind: WindowKind = 'user') => invoke<SecondaryWindowRecord>('add_secondary_window_entry', { relativePath, kind }),
   reopen: (guid: string) => invoke<void>('reopen_secondary_window', { guid }),

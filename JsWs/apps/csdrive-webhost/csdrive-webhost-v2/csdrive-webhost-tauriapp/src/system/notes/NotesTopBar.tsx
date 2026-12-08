@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { ArrowLeft, Pause, X, XCircle, XSquare } from 'lucide-react'
 import IconButton from '../../components/IconButton'
 import { closeSecondaryWindow, closeTab, onShowTopBar, setTabTopBarHidden, suspendSecondaryWindow, windowGoBack } from '../../lib/secondaryWindows'
 import { useScrollAutohide } from '../../lib/scrollAutohide'
+import { useChord, chordLabel } from '../../lib/chords'
+import { confirm } from '../../lib/dialogs'
 import { subscribeTopBarInfo } from './topBarInfo'
 import type { Tab } from './tabs'
 
@@ -28,12 +30,47 @@ import type { Tab } from './tabs'
  * `NotesRoot.tsx` — folder browsing, the editor, the media viewer, switching between Notes' own views) and
  * falls back to the backend's `windowGoBack` (undoing a *tab switch*, the original and only thing this button
  * did before — see CLAUDE.md's "Back undoes one navigation before it ever suspends") only once `onBack`
- * reports there was nothing of its own to undo. */
+ * reports there was nothing of its own to undo.
+ *
+ * **Chords** (the same letters a note's or an html page's own bar takes, `hosted_top_bar.rs`): Ctrl+K, B shows the
+ * bar and focuses its first button — or, when the bar already has the focus, hides it (persisted, like its ×);
+ * Ctrl+K, Q suspends this window; Ctrl+K, W closes it, after asking. */
 export default function NotesTopBar({ tab, onBack }: { tab: Tab | null; onBack: () => boolean }) {
   const [shown, setShown] = useState(false)
   const [info, setInfo] = useState<{ html: string; hidden: boolean } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [scrollHidden, showFromScroll] = useScrollAutohide()
+  const barRef = useRef<HTMLDivElement>(null)
+  const [focusRequest, setFocusRequest] = useState(0)
+
+  const suspendWindow = () => suspendSecondaryWindow(getCurrentWebviewWindow().label).catch((e) => setError(String(e)))
+  const closeWindow = () => closeSecondaryWindow(getCurrentWebviewWindow().label).catch((e) => setError(String(e)))
+  const hideBar = () => {
+    setShown(false)
+    if (tab) setTabTopBarHidden(tab.tabGuid, true).catch((e) => setError(String(e)))
+  }
+
+  // Focus the first button once the bar is on screen again (it may have been unmounted while hidden).
+  useEffect(() => {
+    if (focusRequest) barRef.current?.querySelector('button')?.focus()
+  }, [focusRequest])
+
+  useChord('b', 'Show the top bar and focus it — or hide it', () => {
+    const bar = barRef.current
+    if (shown && !scrollHidden && bar && bar.contains(document.activeElement)) {
+      hideBar()
+      ;(document.activeElement as HTMLElement | null)?.blur()
+      return
+    }
+    if (!shown && tab) setTabTopBarHidden(tab.tabGuid, false).catch((e) => setError(String(e)))
+    setShown(true)
+    showFromScroll()
+    setFocusRequest((n) => n + 1)
+  })
+  useChord('q', 'Suspend this window', suspendWindow)
+  useChord('w', 'Close this window', async () => {
+    if (await confirm('Close this window? Its entry is removed from the System Apps tab, with its tabs and tags.')) await closeWindow()
+  })
 
   useEffect(() => subscribeTopBarInfo((i) => setInfo(i)), [])
   // A fresh tab (or a tab switch) decides the starting visibility from its own `hidden`; the admin-app's
@@ -55,7 +92,7 @@ export default function NotesTopBar({ tab, onBack }: { tab: Tab | null; onBack: 
   if (!shown) return null
 
   return (
-    <div className={`notes-top-bar ${scrollHidden ? 'notes-top-bar-scroll-hidden' : ''}`}>
+    <div ref={barRef} className={`notes-top-bar ${scrollHidden ? 'notes-top-bar-scroll-hidden' : ''}`}>
       <IconButton
         icon={ArrowLeft}
         label="Go back one step"
@@ -65,8 +102,8 @@ export default function NotesTopBar({ tab, onBack }: { tab: Tab | null; onBack: 
       />
       <IconButton
         icon={Pause}
-        label="Suspend this window — closes the window, keeps its entry in the System Apps tab"
-        onClick={() => suspendSecondaryWindow(getCurrentWebviewWindow().label).catch((e) => setError(String(e)))}
+        label={`Suspend this window — closes the window, keeps its entry in the System Apps tab (${chordLabel('q')})`}
+        onClick={suspendWindow}
       />
       <IconButton
         icon={XCircle}
@@ -76,8 +113,8 @@ export default function NotesTopBar({ tab, onBack }: { tab: Tab | null; onBack: 
       />
       <IconButton
         icon={XSquare}
-        label="Close this window — closes the window and removes its entry from the System Apps tab"
-        onClick={() => closeSecondaryWindow(getCurrentWebviewWindow().label).catch((e) => setError(String(e)))}
+        label={`Close this window — closes the window and removes its entry from the System Apps tab (${chordLabel('w')})`}
+        onClick={closeWindow}
       />
       {info?.html && <span className="notes-top-bar-info" dangerouslySetInnerHTML={{ __html: info.html }} />}
       {error && (
@@ -87,11 +124,8 @@ export default function NotesTopBar({ tab, onBack }: { tab: Tab | null; onBack: 
       )}
       <IconButton
         icon={X}
-        label="Hide the top bar"
-        onClick={() => {
-          setShown(false)
-          if (tab) setTabTopBarHidden(tab.tabGuid, true).catch((e) => setError(String(e)))
-        }}
+        label={`Hide the top bar (${chordLabel('b')})`}
+        onClick={hideBar}
         className="notes-top-bar-close"
       />
     </div>

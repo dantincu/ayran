@@ -5929,3 +5929,40 @@ the numbers 1–5 on the rows; typing 3 moved the list's focus to the third tab;
 "There's no tab number 99 — the tabs are numbered 1 to 5." and left the popup open; "a4b" became "4"; 4 + Enter
 closed the popup with the fourth tab active; reopening came back in number mode with the box focused; Ctrl+I toggled
 to search and back, Ctrl+F went to search, and the toggle button switched modes. `npm run build` clean; no Rust change.
+
+## Opening Notes on a note's editor, the window chords, and a top bar for html pages opened from Notes
+
+**`open_new_secondary_window` takes an optional `resourceId`** — the place the new window's first tab starts at. It must be the
+window's own page followed by a query (`system:notes?…`; anything else is refused), and is written onto the new placeholder tab
+before the window opens, with the tab marked so `init_window_tab` echoes it — the same thing `open_pdf_viewer_window` already did
+for one app, now for any. The page judges it like any saved place of its own. my-lib's `$a.n.openNoteEditor($s, $p)` uses it:
+it checks there's a note at `$p` (its short folder) and opens a new Notes window at `system:notes?v=noteEdit&s=<source id>&f=<folder>`,
+resolving to the window's guid (`t3i.windows.open` gained the same third argument). The window starts on the main view, whatever
+branch `$s` is in — a branch belongs to a window, not to a place.
+
+**Ctrl+K, B / Q / W** — on every page of a Notes window (`NotesTopBar.tsx`), a note opened as a web app (`markdown.rs`'s bar)
+and an html page opened from Notes (below): **B** shows the top bar and focuses its first button, or hides it (persisted, like its
+×) when it already has the focus; **Q** suspends the window (the same as its OS close button: the entry stays); **W** closes it after
+asking (the entry goes). The two pages that aren't React share one plain-JS handler, `hosted_top_bar::KEYS_SCRIPT` (spliced into
+the markdown bootstrap at `/*CSDRIVE_TOP_BAR_KEYS*/`): it lets Ctrl+K reach the page and only takes the letter that completes one
+of these chords within 3 seconds.
+
+**An html page opened from Notes now has the same top bar** (`hosted_top_bar.rs`): Back, Suspend, Close this tab, Close this
+window, the tab's label (or the page's own `<title>` when the page never labels its tab) and its own ×. A plain html file has
+nothing of ours in it, so the bar is a script every secondary window's page gets — desktop: an initialization script added in
+`lock_down_navigation`; Android: appended to `/@csdrive/window.js` — that does nothing unless it is the main frame, on the
+`csuser` origin, not a markdown page (which draws its own), and `hosted_top_bar_info` (granted to every window; it reads only the
+caller's own entry) says the window belongs to Notes: opened from it (`origin.openedBy` `NotesApp`), a child of a Notes tab, or a
+Notes window showing a page in one of its tabs. The User Action window and ordinary web apps get nothing. It starts shown unless
+the person closed it for that tab (`tabs.top_bar_hidden` = 1 — the global autohide default doesn't apply, the choice a note's web
+app makes too), and the admin-app's "Show the top bar" shows it again. It is `position: sticky` at the top of the page's body,
+so it takes the room it needs above the page's own content.
+
+Rust-tested (`hosted_top_bar::tests`: which windows get the bar; the script carries its css and chords and gates itself). Verified
+live (isolated debug instance, real CDP keys): a new Notes window opened straight on a note's editor; a resource id for another
+app refused; in that window Ctrl+K, B showed and focused the bar, hid it, showed it again, with nothing typed into the editor;
+Ctrl+K, Q suspended it and reopening brought the editor back; an html page opened from Notes got the bar with its five buttons,
+hiding it with Ctrl+K, B survived a reload, its Suspend button kept the entry (reopened fine), and Ctrl+K, W closed it only once
+the confirm said yes (entry gone); the same file opened as an ordinary web app got no bar; a note opened as a web app had
+exactly one bar and Ctrl+K, B/Q worked there. **Not exercised live**: Android (the script rides the same `window.js` every page
+there already loads), and the native confirm box itself (stubbed in the test; it's the same `confirm` every page already gets).

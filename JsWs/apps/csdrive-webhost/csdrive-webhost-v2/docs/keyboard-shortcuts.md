@@ -21,6 +21,9 @@ There are only so many letters to hold with Ctrl, so the app's shortcuts are **c
 | **Ctrl+K, V** | a text box or editor has the focus | Pastes the app's clipboard over the selection. |
 | **Ctrl+K, X** | anywhere | **Clears** the app's clipboard. (Settings shows what it holds, and has a button for it.) |
 | **Ctrl+K, A** | anywhere | **Focuses the admin-app's own window**, bringing it to the front â€” getting back to it from Notes or a web app without hunting for it by hand. Not available on Android yet. |
+| **Ctrl+K, B** | a Notes window, a note opened as a web app, an html page opened from Notes | **Shows the top bar and focuses its first button** — or, when the bar already has the focus, **hides** it (remembered, like its own ×). |
+| **Ctrl+K, Q** | the same | **Suspends this window**: closes it and keeps its entry (with its tabs) in the admin-app, to reopen later — what the window's own OS close button does. |
+| **Ctrl+K, W** | the same | **Closes this window** after asking: its entry is removed from the admin-app, with its tabs and tags. |
 | **Ctrl+K, 2** | a file or note editor has the focus | Inserts **two tab-units'** worth of indentation at the caret (or indents every selected line). A quick multi-level indent, the same insertion Tab makes (Settings decides whether that is a real tab or a number of spaces). |
 | **Ctrl+K, 4** | a file or note editor has the focus | The same, with **four** tab-units. |
 
@@ -217,6 +220,7 @@ The four panels' own **resize strips** (between them) can be dragged with the mo
 
 The shortcuts are defined in code â€” `src/lib/keyboard.ts` (the list keys, and `useModalListKeyboard`'s own
 Ctrl+S/Ctrl+Enter), `src/lib/chords.ts` and `src/components/ChordHost.tsx` (the two-key shortcuts),
+`src/system/notes/NotesTopBar.tsx` and `src-tauri/src/hosted_top_bar.rs` (Ctrl+K, B/Q/W on Notes' pages, a note's web app and an html page opened from Notes),
 `src/components/Pagination.tsx`, `src/components/CodeEditor.tsx` (Alt+J, giving an editor the focus),
 `src/system/notes/InsertCustomTextModal.tsx` (its own Alt+J, scoped to the variable-filling popup),
 `src/system/notes/CreateImageFromClipboardModal.tsx` (Ctrl+N) and

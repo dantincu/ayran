@@ -59,6 +59,17 @@ export const n: MyNotesApi = {
             $a.cons!.log(args);
         }
     }),
+    // Opens a new Notes window on the editor of the note whose folder is `$p` (relative to `$s`'s root), and
+    // resolves to the new window's guid. The window starts on the main view, whatever branch `$s` is in.
+    openNoteEditor: async ($s: FileSource, $p: string) => $wa(async ($a) => {
+        const folder = $p.replace(/^\/+|\/+$/g, "");
+        if (!(await $a.notes.notes.read($s, folder))) {
+            throw new Error(`There's no note at "${folder}".`);
+        }
+        const params = new URLSearchParams({ v: "noteEdit", s: $s.id, f: folder });
+        const record = await $a.t3i.windows.open("system:notes", "system", `system:notes?${params}`);
+        return record;
+    }),
     cmd: {
         trmrk: {
             // Runs the ported turmerik tools (_p, _rf, _uc, _ux — see src/trmrk/index.ts): every non-empty line of `cmd`

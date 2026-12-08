@@ -1,6 +1,7 @@
 import { type FileSource, type FilenAccountInfo } from '@app/system/notes/sources'
 import type { ParsedInput, PgArgsType } from "./inputParser";
 import type { MyToolsCoreType } from "./MyToolsCore";
+import type { SecondaryWindowRecord } from "./t3i";
 
 export {}
 
@@ -72,6 +73,7 @@ declare global {
                 } | any)) => any[]) | null;
                 afterLoad?: ((descs: (NoteRef | any)[]) => Promise<void>) | null;
             } | null) => Promise<void>;
+        openNoteEditor: ($s: FileSource, $p: string) => Promise<SecondaryWindowRecord>,
         cmd: {
             trmrk: {
                 /** Runs the ported turmerik tools (_p, _rf, _uc, _ux): every non-empty line of `cmd` is a command, typed as in CMD;

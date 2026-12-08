@@ -453,6 +453,7 @@ const BOOTSTRAP: &str = "
 (function () {
   var t = window.__TAURI__
   if (!t) return
+/*CSDRIVE_TOP_BAR_KEYS*/
   var SCROLL_KEY = 'csdrive-md-at-bottom'
   var PERCENT_KEY = 'csdrive-md-scroll-pct'
   var NO_SCROLL_KEY = 'csdrive-md-no-scroll'
@@ -561,14 +562,14 @@ const BOOTSTRAP: &str = "
     '<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m12 19-7-7 7-7\"/><path d=\"M19 12H5\"/></svg></button>' +
     '<button type=\"button\" class=\"icon\" id=\"csdrive-tb-refresh\" title=\"Refresh this page\">' +
     '<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\"/><path d=\"M21 3v5h-5\"/><path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\"/><path d=\"M8 16H3v5\"/></svg></button>' +
-    '<button type=\"button\" class=\"icon\" id=\"csdrive-tb-suspend\" title=\"Suspend this window\">' +
+    '<button type=\"button\" class=\"icon\" id=\"csdrive-tb-suspend\" title=\"Suspend this window — closes it, keeps its entry (Ctrl+K, Q)\">' +
     '<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"14\" y=\"4\" width=\"4\" height=\"16\" rx=\"1\"/><rect x=\"6\" y=\"4\" width=\"4\" height=\"16\" rx=\"1\"/></svg></button>' +
     '<button type=\"button\" class=\"icon\" id=\"csdrive-tb-close-tab\" title=\"Close this tab\">' +
     '<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m15 9-6 6\"/><path d=\"m9 9 6 6\"/></svg></button>' +
-    '<button type=\"button\" class=\"icon\" id=\"csdrive-tb-close-window\" title=\"Close this window\">' +
+    '<button type=\"button\" class=\"icon\" id=\"csdrive-tb-close-window\" title=\"Close this window — removes its entry (Ctrl+K, W)\">' +
     '<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><path d=\"m9 9 6 6\"/><path d=\"m15 9-6 6\"/></svg></button>' +
     '<span id=\"csdrive-tb-info\"></span>' +
-    '<button type=\"button\" class=\"icon\" id=\"csdrive-tb-hide\" title=\"Hide this top bar\">' +
+    '<button type=\"button\" class=\"icon\" id=\"csdrive-tb-hide\" title=\"Hide this top bar (Ctrl+K, B)\">' +
     '<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/></svg></button>'
   document.body.insertBefore(bar, document.body.firstChild)
   var barInfo = bar.querySelector('#csdrive-tb-info')
@@ -617,6 +618,27 @@ const BOOTSTRAP: &str = "
   win.listen('show-top-bar', function () {
     scrollHidden = false
     persistChoice(false)
+  })
+  // Ctrl+K, B / Q / W — `hosted_top_bar::KEYS_SCRIPT`, spliced in at the top of this script by `render_page`.
+  csdriveTopBarKeys({
+    toggleAndFocus: function () {
+      var collapsed = persistedHidden || scrollHidden
+      if (!collapsed && bar.contains(document.activeElement)) {
+        persistChoice(true)
+        document.activeElement.blur()
+        return
+      }
+      scrollHidden = false
+      if (persistedHidden) persistChoice(false)
+      else applyBarVisibility()
+      bar.querySelector('button').focus()
+    },
+    suspend: function () { t.core.invoke('suspend_secondary_window', { guid: win.label }).catch(function () {}) },
+    closeWindow: function () {
+      csdriveConfirmCloseWindow().then(function (ok) {
+        if (ok) t.core.invoke('close_secondary_window', { guid: win.label }).catch(function () {})
+      })
+    },
   })
   // Scroll-driven collapse — `lib/scrollAutohide.ts`'s `useScrollAutohide` ported to plain JS for this page's
   // one scrollable area (the whole document). `pinnedAtBottom` is the fix for \"the shake\" (this module's own
@@ -754,7 +776,7 @@ pub fn render_page(source: &str, file_name: &str, ayran: &ayran_tags::AyranConfi
     let body = ayran_tags::apply(&body, ayran);
     // Scoped to the bootstrap script's own fixed text — see this function's own doc for why the whole
     // assembled page (title/body, a person's own content) must never go through this replace.
-    let bootstrap = BOOTSTRAP.replace(ayran_global::DEFAULT_NAME, global_name);
+    let bootstrap = BOOTSTRAP.replace(ayran_global::DEFAULT_NAME, global_name).replace("/*CSDRIVE_TOP_BAR_KEYS*/", crate::hosted_top_bar::KEYS_SCRIPT);
     format!(
         "<!doctype html>\n<html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
          <title>{}</title><style>{STYLE}</style></head><body>\n{body}\n<script>{CODE_HIGHLIGHT_SCRIPT}</script>\n<script>{bootstrap}</script></body></html>",

@@ -80,6 +80,13 @@ impl SecondaryWindowsState {
         self.current_tabs.lock().unwrap().get(window_guid).cloned()
     }
 
+    /// The tab the window shows: the one its page bound to, or — for a page that never registers a tab — the one
+    /// made ready for it when it was opened.
+    pub(crate) fn shown_tab_of(&self, window_guid: &str) -> Option<String> {
+        self.current_tab_of(window_guid)
+            .or_else(|| self.pending_tab_activation.lock().unwrap().get(window_guid).map(|(tab, _)| tab.clone()))
+    }
+
     /// Marks `guid` so that its next Destroyed event is treated as a real close (its row is already gone, or is
     /// about to be) rather than a suspend — see `pending_close` and `secondary_window_close_requested`.
     pub(crate) fn mark_pending_close(&self, guid: &str) {
@@ -1634,19 +1641,42 @@ pub async fn remove_window_tag(
     Ok(())
 }
 
+/// Opens a new window of an app. `resource_id`, when given, is what its first tab shows — the place the page
+/// starts at (`system:notes?v=noteEdit&…` opens Notes on a note's editor): it must be the window's own page
+/// followed by a query (`<relative path>?…`), and the page reads it back from its `init_window_tab` answer
+/// exactly as it would a resource id it reported itself, so it's judged by the page like any saved place.
 #[tauri::command]
 pub async fn open_new_secondary_window(
     app: AppHandle,
     state: tauri::State<'_, SecondaryWindowsState>,
     relative_path: String,
     kind: Option<String>,
+    resource_id: Option<String>,
 ) -> Result<SecondaryWindowRecord, String> {
     let page = page_from_request(Kind::parse(kind.as_deref())?, &relative_path);
     validate_page(&app, &page)?;
+    if let Some(resource_id) = &resource_id {
+        let prefix = format!("{}?", page.relative_path);
+        if !resource_id.starts_with(&prefix) || resource_id.len() > 4096 {
+            return Err(format!("The resource id must start with \"{prefix}\"."));
+        }
+    }
     let (guid, created_at) = insert_entry(&state.pool, &page).await?;
 
     let (tab_guid, created) = tab_for_opening(&state.pool, &guid, &page.relative_path, None).await?;
-    state.pending_tab_activation.lock().unwrap().insert(guid.clone(), (tab_guid, !created));
+    let echo_stored = match &resource_id {
+        Some(resource_id) => {
+            sqlx::query("UPDATE tabs SET resource_id = ?1 WHERE guid = ?2")
+                .bind(resource_id)
+                .bind(&tab_guid)
+                .execute(&state.pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            true
+        }
+        None => !created,
+    };
+    state.pending_tab_activation.lock().unwrap().insert(guid.clone(), (tab_guid, echo_stored));
 
     crate::window_host::open(&app, &guid, &page)?;
     let _ = app.emit(EVENT_CHANGED, ());

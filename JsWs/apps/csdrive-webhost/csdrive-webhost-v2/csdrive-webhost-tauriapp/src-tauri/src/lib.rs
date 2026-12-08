@@ -24,6 +24,7 @@ mod fs_commands;
 mod fs_scope;
 mod fs_upload;
 mod help_docs;
+mod hosted_top_bar;
 mod internal_clipboard;
 mod ipc;
 mod link_navigation;
@@ -194,7 +195,11 @@ pub(crate) fn lock_down_navigation<R: tauri::Runtime>(
             NewWindowResponse::Deny
         });
     let builder = if frozen {
-        builder.initialization_script(code_snippets::FROZEN_ADDRESS_INIT_SCRIPT).initialization_script(code_snippets::DIALOGS_INIT_SCRIPT)
+        builder
+            .initialization_script(code_snippets::FROZEN_ADDRESS_INIT_SCRIPT)
+            .initialization_script(code_snippets::DIALOGS_INIT_SCRIPT)
+            // An html page opened from Notes gets a top bar (`hosted_top_bar`); the script leaves every other page alone.
+            .initialization_script(hosted_top_bar::script())
     } else {
         builder
     };
@@ -336,6 +341,7 @@ pub fn run() {
             secondary_windows::reload_tab,
             secondary_windows::show_top_bar,
             secondary_windows::set_top_bar_hidden,
+            hosted_top_bar::hosted_top_bar_info,
             secondary_windows::window_go_back,
             secondary_windows::focus_admin_window,
             video_transcode::video_transcode_begin,

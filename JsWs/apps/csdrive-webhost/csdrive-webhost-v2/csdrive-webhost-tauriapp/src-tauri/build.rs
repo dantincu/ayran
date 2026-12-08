@@ -25,6 +25,7 @@ fn main() {
             "reload_tab",
             "show_top_bar",
             "set_top_bar_hidden",
+            "hosted_top_bar_info",
             "window_go_back",
             "focus_admin_window",
             "video_transcode_begin",
