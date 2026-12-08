@@ -2,6 +2,7 @@ import { type FileSource, type FilenAccountInfo } from '@app/system/notes/source
 import type { ParsedInput, PgArgsType } from "./inputParser";
 import type { MyToolsCoreType } from "./MyToolsCore";
 import type { SecondaryWindowRecord } from "./t3i";
+import type { UtilityCore, UtilityCoreType } from "./UtilityCore";
 
 export {}
 
@@ -88,9 +89,13 @@ declare global {
      * own type, `AyranJsPlayground`, has all of this and more). See `src/jspg.ts`. */
     type CoreJsPlayground = import('./jspg').CoreJsPlayground;
     type CoreConsole = import('./jspg').CoreConsole;
+    type MyTools = import('./MyToolsCore').MyToolsCoreIntf;
 
     /** `$a`. `TJspg` is the type of `jsPlayground` it was made with (`createLib`). */
-    interface MyLibCoreNamespace<TJspg extends CoreJsPlayground = CoreJsPlayground, TMyTools extends MyTools = MyTools> {
+    interface MyLibCoreNamespace<
+            TJspg extends CoreJsPlayground = CoreJsPlayground,
+            TMyTools extends new (...args: any[]) => MyToolsCoreImpl = typeof MyToolsCoreImpl,
+            TUtility extends UtilityCore = UtilityCore> {
         jspg: TJspg;
         t3i: TauriApi;
         myRemoteData: MyLibDataIntf<MyLibRemoteData>;
@@ -110,7 +115,7 @@ declare global {
         MyTools: TMyTools;
         aw: <T>(val: T, callback: (val: T) => void) => T;
         w: <TIn, TOut = any>(inVal: TIn, callback: (inVal: TIn) => TOut) => TOut;
-        nullifyStr: (str: string) => string | null;
+        ut: TUtility
     }
     
     interface Window {

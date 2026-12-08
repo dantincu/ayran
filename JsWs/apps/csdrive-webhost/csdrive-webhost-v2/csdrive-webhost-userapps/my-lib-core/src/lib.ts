@@ -7,11 +7,14 @@ import { n } from './myNotes';
 import { consoleJsPlayground, type CoreJsPlayground } from './jspg';
 import { getSrc } from './sources';
 import { getTabData } from './tabs';
-import { nullifyStr } from "./utils";
 import { parseInput } from "./inputParser";
-import { MyToolsCore, MyToolsCoreType } from "./MyToolsCore";
+import { MyToolsCoreImpl } from "./MyToolsCore";
+import { UtilityCore } from "./UtilityCore";
 
-export interface CreateLibOptions<TJspg extends CoreJsPlayground, TMyTools extends MyToolsCoreType> {
+export interface CreateLibOptions<
+        TJspg extends CoreJsPlayground = CoreJsPlayground,
+        TMyTools extends new (...args: any[]) => MyToolsCoreImpl = typeof MyToolsCoreImpl,
+        TUtility extends UtilityCore = UtilityCore> {
     /** The `jsPlayground` the lib uses (`$a.jspg`, `$a.cons`, and where the commands ask their questions). Default: the
      * console-based one (`consoleJsPlayground`); the JS Playground passes its real one. */
     jspg?: TJspg;
@@ -20,9 +23,13 @@ export interface CreateLibOptions<TJspg extends CoreJsPlayground, TMyTools exten
     /** The root of `dataDir`: `'user'` (default) or a picked folder's id. */
     dataRoot?: string;
     myTools?: TMyTools;
+    ut?: TUtility;
 }
 
-export function createLib<TJspg extends CoreJsPlayground = CoreJsPlayground, TMyTools extends MyToolsCoreType = MyToolsCoreType>(
+export function createLib<
+        TJspg extends CoreJsPlayground = CoreJsPlayground,
+        TMyTools extends new (...args: any[]) => MyToolsCoreImpl = typeof MyToolsCoreImpl,
+        TUtility extends UtilityCore = UtilityCore>(
     opts: CreateLibOptions<TJspg, TMyTools>): MyLibCoreNamespace<TJspg> {
     const jspg = (opts.jspg ?? consoleJsPlayground) as TJspg;
     const data = createMyData(opts.dataDir, opts.dataRoot);
@@ -42,13 +49,13 @@ export function createLib<TJspg extends CoreJsPlayground = CoreJsPlayground, TMy
         s: getSrc,
         tb: getTabData,
         parseInput,
-        MyTools: opts.myTools ?? MyToolsCore,
+        MyTools: opts.myTools ?? MyToolsCoreImpl,
         aw: <T>(val: T, callback: (val: T) => void): T => {
             callback(val);
             return val;
         },
         w: <TIn, TOut>(inVal: TIn, callback: (inVal: TIn) => TOut): TOut => callback(inVal),
-        nullifyStr
+        ut: opts.ut ?? new UtilityCore()
     };
 }
 

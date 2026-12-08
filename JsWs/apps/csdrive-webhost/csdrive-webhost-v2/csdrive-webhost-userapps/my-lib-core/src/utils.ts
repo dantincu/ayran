@@ -1,1 +1,0 @@
-export const nullifyStr = (str: string) => str.length ? str : null;

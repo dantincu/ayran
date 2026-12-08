@@ -22,7 +22,7 @@ import type { TerminalHandle, TerminalKeyEvent, TerminalSnapshot } from './Termi
 import FourPanelGrid from './FourPanelGrid'
 import type { ColHidden, DividerHidden, FourPanelGridHandle, FourPanelLayoutState, LayoutMode, RowHidden } from './FourPanelGrid'
 import { isTabDirty, loadPlaygroundTabs, makeBlankTab, sanitizeTabName, savePlaygroundTabs, type PlaygroundTabsState, type SavedLocation } from './playgroundTabs'
-import { fileNameForTabName, getSaveDirectory, listSavedFiles, readDefaultTemplate, pickNewSaveDirectory, readSavedFile, renameSavedFile, savedFileExists, writeSavedFile, type SaveLocation } from './saveDirectory'
+import { fileNameForTabName, getSaveDirectory, listSavedFiles, readDefaultTemplate, pickNewSaveDirectory, readSavedFile, removeSavedFile, renameSavedFile, savedFileExists, writeSavedFile, type SaveLocation } from './saveDirectory'
 import TabsModal from './TabsModal'
 import NamePromptModal from './NamePromptModal'
 import OpenFromFileModal from './OpenFromFileModal'
@@ -563,6 +563,20 @@ export default function JsPlaygroundApp() {
         close: (id: string, options?: { force?: boolean }) => tabsApiRef.current.close(id, options),
         closeMany: (ids: string[], options?: { force?: boolean }) => tabsApiRef.current.closeMany(ids, options),
         openAllSaved: () => tabsApiRef.current.openAllSaved(),
+      },
+      // The files directly inside the scripts folder (what "Open from a saved file…" lists), and deleting one.
+      // No folder set: `list` resolves with [], `remove` throws. Deleting never touches a tab linked to the file.
+      scripts: {
+        list: async () => {
+          const dir = await getSaveDirectory()
+          return dir ? listSavedFiles(dir) : []
+        },
+        remove: async (name: string) => {
+          const dir = await getSaveDirectory()
+          if (!dir) throw new Error('No scripts folder is set — choose one in Manage profiles….')
+          if (!name || /[\\/]/.test(name) || name === '.' || name === '..') throw new Error(`"${name}" isn't a file name.`)
+          await removeSavedFile(dir, name)
+        },
       },
     }
 
@@ -1516,6 +1530,10 @@ export default function JsPlaygroundApp() {
               <code>activate(id)</code>, <code>{'close(id, { force })'}</code> and <code>{'closeMany(ids, { force })'}</code> (ask first about unsaved
               changes unless <code>force</code>; files are kept), and <code>openAllSaved()</code> (opens every file of the scripts folder not already open;
               resolves with how many).
+            </li>
+            <li>
+              <code>{ayranName}.jsPlayground.scripts</code> — the scripts folder's files: <code>list()</code> (the names of the files directly inside it)
+              and <code>remove(name)</code> (deletes one; a tab linked to it is left alone).
             </li>
             <li>
               <code>{ayranName}.jsPlayground.readKey()</code> / <code>readLine()</code> / <code>readText()</code> — each shows an interactive line in the

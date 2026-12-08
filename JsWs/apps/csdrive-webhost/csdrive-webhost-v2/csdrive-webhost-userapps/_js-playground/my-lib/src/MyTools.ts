@@ -1,4 +1,4 @@
-import { MyToolsCore, PgArgsType } from "my-lib-core";
+import { MyToolsCoreImpl, PgArgsType } from "my-lib-core";
 
 export const getActiveTabIdx = () => {
     const activeId = $a!.jspg.tabs.getActiveId()!;
@@ -10,7 +10,7 @@ export const getActiveTabIdx = () => {
     return tabIdx;
 }
 
-export class MyTools extends MyToolsCore {
+export class MyToolsImpl extends MyToolsCoreImpl {
     constructor(
         funcs: Record<string, (pgArgs: PgArgsType) => Promise<void | unknown>>,
         prepFuncs: Record<string, (pgArgs: PgArgsType) => Promise<void | unknown>>
@@ -28,4 +28,4 @@ export class MyTools extends MyToolsCore {
     }
 }
 
-export type MyToolsType = typeof MyTools;
+export type MyToolsType = MyToolsImpl;

@@ -1,7 +1,6 @@
 import { parseInput, ParsedInput } from "./inputParser";
-import { getTabData } from "./tabs";
 
-export class MyToolsCore {
+export class MyToolsCoreImpl {
     constructor(public readonly funcs: Record<string, (pgArgs: PgArgsType) => Promise<void | unknown>>,
             public readonly prepFuncs: Record<string, (pgArgs: PgArgsType) => Promise<void | unknown>>) {
         this.funcs["cd"] = this.cd;
@@ -93,6 +92,6 @@ export class MyToolsCore {
     }
 }
 
-export type PgArgsType = Awaited<ReturnType<MyToolsCore["toPgArgs"]>>;
+export type PgArgsType = Awaited<ReturnType<MyToolsCoreImpl["toPgArgs"]>>;
 
-export type MyToolsCoreType = typeof MyToolsCore;
+export type MyToolsCoreType = MyToolsCoreImpl;

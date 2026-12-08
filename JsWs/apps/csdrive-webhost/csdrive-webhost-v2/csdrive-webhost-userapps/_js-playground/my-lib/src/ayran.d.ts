@@ -215,6 +215,14 @@ declare global {
     openAllSaved(): Promise<number>
   }
 
+  /** The files directly inside the scripts folder. */
+  interface AyranPlaygroundScripts {
+    /** The names of the files directly inside the scripts folder; `[]` when no folder is set. */
+    list(): Promise<string[]>
+    /** Deletes one of them, by name. A tab linked to it is left alone. Throws when no folder is set. */
+    remove(name: string): Promise<void>
+  }
+
   /** The JS Playground's own helpers, available to the editor's code and to every profile. */
   interface AyranJsPlayground extends CoreJsPlayground {
     /**
@@ -253,6 +261,7 @@ declare global {
     panel: AyranCustomPanel
     layout: AyranLayout
     tabs: AyranPlaygroundTabs
+    scripts: AyranPlaygroundScripts
   }
 
   /** The shared `window.ayran` namespace. Members are present only on the pages that define them. */

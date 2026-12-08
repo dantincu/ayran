@@ -14,3 +14,4 @@ export type { CreateLibOptions } from './lib';
 export { runTrmrk } from './trmrk';
 export type { TrmrkOptions } from './trmrk';
 export * from "./MyToolsCore";
+export * from "./UtilityCore";
