@@ -37,7 +37,7 @@ public partial class App : System.Windows.Application
             _trayIcon.ShowBalloonTip(
                 4000,
                 "Taskbar Shortcuts",
-                "Could not register the Ctrl+Alt+T hotkey - it may already be in use by another app.",
+                "Could not register the Ctrl+Win+T hotkey - it may already be in use by another app.",
                 Forms.ToolTipIcon.Warning);
         }
     }
@@ -45,7 +45,7 @@ public partial class App : System.Windows.Application
     private Forms.NotifyIcon CreateTrayIcon()
     {
         var menu = new Forms.ContextMenuStrip();
-        menu.Items.Add("Show list (Ctrl+Alt+T)", null, (_, _) => ShowOverlay());
+        menu.Items.Add("Show list (Ctrl+Win+T)", null, (_, _) => ShowOverlay());
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => Shutdown());
 

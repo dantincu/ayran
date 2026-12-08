@@ -26,7 +26,7 @@ internal sealed class HotkeyManager : IDisposable
         _source.AddHook(WndProc);
 
         _registered = NativeMethods.RegisterHotKey(
-            _source.Handle, HotkeyId, NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT, VkT);
+            _source.Handle, HotkeyId, NativeMethods.MOD_CONTROL | NativeMethods.MOD_WIN | NativeMethods.MOD_NOREPEAT, VkT);
     }
 
     public bool IsRegistered => _registered;
