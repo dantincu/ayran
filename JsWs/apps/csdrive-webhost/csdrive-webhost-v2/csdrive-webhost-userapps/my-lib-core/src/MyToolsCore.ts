@@ -64,8 +64,8 @@ export class MyToolsCoreImpl {
         return notes;
     }
 
-    joinPath($p: (string | number)[], newPath: (string | number)[]) {
-        if (newPath[0] === "/") {
+    joinPath($p: (string | number)[], newPath: (string | number)[], isRoot: boolean) {
+        if (isRoot) {
             $p.splice(0, $p.length, ...newPath);
         } else {
             for (let i = 0; i < newPath.length; i++) {
@@ -90,7 +90,7 @@ export class MyToolsCoreImpl {
         const $tb = await this.tb();
         const $ld = await $a!.ld();
         const $p = this.p($tb, $ld);
-        this.joinPath($p, newPath);
+        this.joinPath($p, newPath, newPathStr.startsWith("/"));
 
         await this.tb($tb);
         let _ = await this.ls(pgArgs);
@@ -104,7 +104,7 @@ export class MyToolsCoreImpl {
         const $tb = await this.tb();
         const $ld = await $a!.ld();
         const $p = [...this.p($tb, $ld)];
-        this.joinPath($p, newPath);
+        this.joinPath($p, newPath, newPathStr.startsWith("/"));
 
         await $a!.n.openNoteEditor($s, $p.join("/"));
     }
