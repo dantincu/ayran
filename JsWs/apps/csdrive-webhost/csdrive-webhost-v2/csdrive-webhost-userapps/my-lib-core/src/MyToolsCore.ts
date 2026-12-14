@@ -6,6 +6,7 @@ export class MyToolsCoreImpl {
         this.funcs["cd"] = this.cd;
         this.funcs["o"] = this.o;
         this.funcs["ls"] = this.ls;
+        this.funcs["del"] = this.del;
 
         for (let key of Object.keys(this.funcs)) {
             this.funcs[key] = this.funcs[key].bind(this);
@@ -21,7 +22,7 @@ export class MyToolsCoreImpl {
     d: Record<string, any> = {};
 
     tb(callback?: (($tb: LocalTabData, update: (data: LocalTabData) => Promise<void>) => Promise<LocalTabData | null | undefined | void>) | LocalTabData | null) {
-        return $a!.tb(this.ti, callback) ;
+        return $a!.tb(this.ti, callback);
     }
 
     p($tb: LocalTabData, $ld: MyLibLocalData) {
@@ -107,6 +108,19 @@ export class MyToolsCoreImpl {
         this.joinPath($p, newPath, newPathStr.startsWith("/"));
 
         await $a!.n.openNoteEditor($s, $p.join("/"));
+    }
+
+    async del(pgArgs: PgArgsType) {
+        const { $args, $s } = pgArgs;
+        const newPathStr = $args.args[1] as string ?? "";
+        const newPath = newPathStr.split('/').filter(s => s.length);
+        
+        const $tb = await this.tb();
+        const $ld = await $a!.ld();
+        const $p = [...this.p($tb, $ld)];
+        this.joinPath($p, newPath, newPathStr.startsWith("/"));
+
+        await $a!.n.deleteNote($s, $p.join("/"));
     }
 }
 

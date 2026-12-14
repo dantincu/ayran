@@ -75,6 +75,7 @@ declare global {
                 afterLoad?: ((descs: (NoteRef | any)[]) => Promise<void>) | null;
             } | null) => Promise<void>;
         openNoteEditor: ($s: FileSource, $p: string) => Promise<SecondaryWindowRecord>,
+        deleteNote: ($s: FileSource, $p: string) => Promise<void>,
         cmd: {
             trmrk: {
                 /** Runs the ported turmerik tools (_p, _rf, _uc, _ux): every non-empty line of `cmd` is a command, typed as in CMD;

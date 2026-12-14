@@ -70,6 +70,16 @@ export const n: MyNotesApi = {
         const record = await $a.t3i.windows.open("system:notes", "system", `system:notes?${params}`);
         return record;
     }),
+    // Deletes the note whose folder is `$p` (relative to `$s`'s root) — its short folder with everything in it (child
+    // notes, files), its marker folder, and its entry in the parent's `[note-children].json`. It doesn't ask first.
+    deleteNote: async ($s: FileSource, $p: string) => $wa(async $a => {
+        const folder = $p.replace(/^\/+|\/+$/g, "");
+        const note = folder === "" ? null : await $a.notes.notes.read($s, folder);
+        if (!note) {
+            throw new Error(`There's no note at "${folder}".`);
+        }
+        await $a.notes.notes.delete($s, note);
+    }),
     cmd: {
         trmrk: {
             // Runs the ported turmerik tools (_p, _rf, _uc, _ux — see src/trmrk/index.ts): every non-empty line of `cmd`
