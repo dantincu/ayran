@@ -160,7 +160,7 @@ export class MyToolsCoreImpl {
     async mov(pgArgs: PgArgsType) {
         const { $args, $s } = pgArgs;
         const $startIndex = $args.args[1] as string ?? "";
-        const $max = parseInt($args.args[2] as string ?? "0");
+        const $max = parseInt($args.args[2] as string ?? "1");
         
         const $tb = await this.tb();
         const $ld = await $a!.ld();
