@@ -8,6 +8,7 @@ export class MyToolsCoreImpl {
         this.funcs["ls"] = this.ls;
         this.funcs["del"] = this.del;
         this.funcs["mov"] = this.mov;
+        this.funcs["sap"] = this.sap;
         this.funcs["swp"] = this.swp;
 
         for (let key of Object.keys(this.funcs)) {
@@ -27,7 +28,7 @@ export class MyToolsCoreImpl {
         return $a!.tb(this.ti, callback);
     }
 
-    p($tb: LocalTabData, $ld: MyLibLocalData, pathPropName?: string | boolean | null) {
+    normPathPropName($ld: MyLibLocalData, pathPropName?: string | boolean | null) {
         if (pathPropName === false) {
             pathPropName = $ld.df.ap;
         } else {
@@ -36,8 +37,21 @@ export class MyToolsCoreImpl {
             }
         }
 
+        return pathPropName;
+    }
+
+    p($tb: LocalTabData, $ld: MyLibLocalData, pathPropName?: string | boolean | null) {
+        pathPropName = this.normPathPropName($ld, pathPropName);
+
         const $p = ($tb as any)[pathPropName];
         return $p as (string | number)[];
+    }
+
+    sp($tb: LocalTabData, $ld: MyLibLocalData, $p: (string | number)[], pathPropName?: string | boolean | null) {
+        pathPropName = this.normPathPropName($ld, pathPropName);
+
+        ($tb as any)[pathPropName] = $p;
+        return $tb;
     }
 
     async toPgArgs($args: ParsedInput) {
@@ -157,14 +171,23 @@ export class MyToolsCoreImpl {
     }
 
     async swp(pgArgs: PgArgsType) {
-        const { $args } = pgArgs;
-        
         const $tb = await this.tb();
         const $ld = await $a!.ld();
 
         let $p = $tb.p1;
         $tb.p1 = $tb.p2;
         $tb.p2 = $p;
+        await this.tb($tb);
+        $p = this.p($tb, $ld);
+
+        return $p;
+    }
+
+    async sap(pgArgs: PgArgsType) {
+        let $tb = await this.tb();
+        const $ld = await $a!.ld();
+        let $p = this.p($tb, $ld);
+        $tb = this.sp($tb, $ld, $p, false);
         await this.tb($tb);
         $p = this.p($tb, $ld);
 
