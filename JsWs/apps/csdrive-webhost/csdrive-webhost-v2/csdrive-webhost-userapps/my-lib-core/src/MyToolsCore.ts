@@ -7,6 +7,7 @@ export class MyToolsCoreImpl {
         this.funcs["o"] = this.o;
         this.funcs["ls"] = this.ls;
         this.funcs["del"] = this.del;
+        this.funcs["mov"] = this.mov;
         this.funcs["swp"] = this.swp;
 
         for (let key of Object.keys(this.funcs)) {
@@ -26,8 +27,16 @@ export class MyToolsCoreImpl {
         return $a!.tb(this.ti, callback);
     }
 
-    p($tb: LocalTabData, $ld: MyLibLocalData) {
-        const $p = ($tb as any)[$ld.df.p];
+    p($tb: LocalTabData, $ld: MyLibLocalData, pathPropName?: string | boolean | null) {
+        if (pathPropName === false) {
+            pathPropName = $ld.df.ap;
+        } else {
+            if ("string" !== typeof pathPropName || pathPropName.length === 0) {
+                pathPropName = $ld.df.p;
+            }
+        }
+
+        const $p = ($tb as any)[pathPropName];
         return $p as (string | number)[];
     }
 
@@ -124,15 +133,27 @@ export class MyToolsCoreImpl {
 
     async del(pgArgs: PgArgsType) {
         const { $args, $s } = pgArgs;
-        const newPathStr = $args.args[1] as string ?? "";
-        const newPath = newPathStr.split('/').filter(s => s.length);
+        const $startIndex = $args.args[1] as string ?? "";
+        const $max = parseInt($args.args[2] as string ?? "0");
         
         const $tb = await this.tb();
         const $ld = await $a!.ld();
         const $p = [...this.p($tb, $ld)];
-        this.joinPath($p, newPath, newPathStr.startsWith("/"));
 
-        await $a!.n.deleteNote($s, $p.join("/"));
+        await $a!.n.deleteNotes($s, $p.join("/"), $startIndex, $max);
+    }
+
+    async mov(pgArgs: PgArgsType) {
+        const { $args, $s } = pgArgs;
+        const $startIndex = $args.args[1] as string ?? "";
+        const $max = parseInt($args.args[2] as string ?? "0");
+        
+        const $tb = await this.tb();
+        const $ld = await $a!.ld();
+        const $p = [...this.p($tb, $ld)];
+
+        const $destnParentPath = [...this.p($tb, $ld, false)];
+        await $a!.n.moveNotes($s, $p.join("/"), $startIndex, $max, $destnParentPath.join("/"));
     }
 
     async swp(pgArgs: PgArgsType) {

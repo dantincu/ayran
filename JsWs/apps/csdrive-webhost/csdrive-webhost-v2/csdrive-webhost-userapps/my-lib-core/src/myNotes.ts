@@ -8,6 +8,31 @@ const $wa = <T>(callback: ($a: MyLibCoreNamespace) => T) => {
 
 export type StrMapOrAny = { [idx: string]: any } | any;
 
+const trimPath = (path: string) => path.replace(/^\/+|\/+$/g, "");
+
+// The child notes of `parent` that a range operation acts on: those in the same interval of indexes as `startIndex`,
+// from `startIndex` on in the interval's own direction (999, 998… for the note items), at most `max` of them (0 or
+// less: no limit). `startIndex` itself needn't be a note's index; it must be inside an interval.
+const notesInRange = async ($a: MyLibCoreNamespace, $s: FileSource, parent: string, startIndex: number | string, max: number) => {
+    const ix = $a.notes.indexes;
+    const start = typeof startIndex === "number" ? startIndex : ix.parseIndex(startIndex);
+    if (start === null || !Number.isInteger(start)) {
+        throw new Error(`"${startIndex}" isn't an index.`);
+    }
+    const interval = ix.intervalOf(start);
+    if (!interval) {
+        throw new Error(`The index ${ix.indexText(start)} is outside every interval of indexes.`);
+    }
+    const down = ix.descends(interval);
+    const inRange = (await $a.notes.notes.children($s, parent))
+        .map(note => ({ note, index: ix.parseIndex(note.index) }))
+        .filter((row): row is { note: NoteRef; index: number } =>
+            row.index !== null && ix.inInterval(interval, row.index) && (down ? row.index <= start : row.index >= start))
+        .sort((a, b) => down ? b.index - a.index : a.index - b.index)
+        .map(row => row.note);
+    return max > 0 ? inRange.slice(0, max) : inRange;
+};
+
 export const n: MyNotesApi = {
     loadAncestors: async ($s: FileSource, $p: string) => $wa(async ($a) => {
         const ancs: NoteRef[] = $p === "" ? [] : [(await $a.notes.notes.read($s, $p))!];
@@ -79,6 +104,47 @@ export const n: MyNotesApi = {
             throw new Error(`There's no note at "${folder}".`);
         }
         await $a.notes.notes.delete($s, note);
+    }),
+    // Moves the note whose folder is `$sourcePath` under the note (or notebook folder) `$destnParentPath`, both relative
+    // to `$s`'s root ("" = the root). It keeps its interval and takes the next free index there, as a cut and paste in
+    // Notes does by default; its child notes and files go with it.
+    moveNote: async ($s: FileSource, $sourcePath: string, $destnParentPath: string) => $wa(async $a => {
+        const trim = (path: string) => path.replace(/^\/+|\/+$/g, "");
+        const folder = trim($sourcePath);
+        const parent = trim($destnParentPath);
+        const note = folder === "" ? null : await $a.notes.notes.read($s, folder);
+        if (!note) {
+            throw new Error(`There's no note at "${folder}".`);
+        }
+        const indexes = await $a.notes.notes.indexesForPasteKeepingIntervals($s, parent, [note], "next");
+        if (!indexes) {
+            throw new Error(`"${note.title}"'s interval has no free index left in "${parent}".`);
+        }
+        await $a.notes.notes.place($s, [note], $s, parent, indexes, "cut");
+    }),
+    // Deletes a range of the child notes of `$parentPath` (see `notesInRange`): from `$startIndex` on, at most `$max`
+    // of them (0 or less: all), never past the end of `$startIndex`'s interval. No index normalization. Resolves to the
+    // notes deleted.
+    deleteNotes: async ($s: FileSource, $parentPath: string, $startIndex: number | string, $max = 0) => $wa(async $a => {
+        const notes = await notesInRange($a, $s, trimPath($parentPath), $startIndex, $max);
+        for (const note of notes) {
+            await $a.notes.notes.delete($s, note);
+        }
+        return notes;
+    }),
+    // Moves the same kind of range under `$destnParentPath`, in their order, each taking the next free index of the
+    // interval there, as `moveNote` does. No index normalization. Resolves to the notes as they are now.
+    moveNotes: async ($s: FileSource, $parentPath: string, $startIndex: number | string, $max: number, $destnParentPath: string) => $wa(async $a => {
+        const notes = await notesInRange($a, $s, trimPath($parentPath), $startIndex, $max);
+        if (notes.length === 0) {
+            return [];
+        }
+        const parent = trimPath($destnParentPath);
+        const indexes = await $a.notes.notes.indexesForPasteKeepingIntervals($s, parent, notes, "next");
+        if (!indexes) {
+            throw new Error(`Their interval doesn't have ${notes.length} free indexes left in "${parent}".`);
+        }
+        return $a.notes.notes.place($s, notes, $s, parent, indexes, "cut");
     }),
     cmd: {
         trmrk: {
