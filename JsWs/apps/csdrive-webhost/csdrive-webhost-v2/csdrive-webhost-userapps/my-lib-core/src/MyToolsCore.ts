@@ -7,6 +7,7 @@ export class MyToolsCoreImpl {
         this.funcs["o"] = this.o;
         this.funcs["ls"] = this.ls;
         this.funcs["del"] = this.del;
+        this.funcs["swp"] = this.swp;
 
         for (let key of Object.keys(this.funcs)) {
             this.funcs[key] = this.funcs[key].bind(this);
@@ -57,10 +58,15 @@ export class MyToolsCoreImpl {
     }
 
     async ls(pgArgs: PgArgsType) {
-        const { $s } = pgArgs;
+        const { $args, $s } = pgArgs;
+        const newPathStr = $args.args[1] as string ?? "";
+        const newPath = newPathStr.split('/').filter(s => s.length);
+
         const $tb = await this.tb();
         const $ld = await $a!.ld();
-        const $p = this.p($tb, $ld);
+        const $p = [...this.p($tb, $ld)];
+        this.joinPath($p, newPath, newPathStr.startsWith("/"));
+
         const notes = await $a!.n.list($s, $p.join("/"));
         return notes;
     }
@@ -94,7 +100,13 @@ export class MyToolsCoreImpl {
         this.joinPath($p, newPath, newPathStr.startsWith("/"));
 
         await this.tb($tb);
-        let _ = await this.ls(pgArgs);
+        let _ = await this.ls({
+            ...pgArgs,
+            $args: {
+                args: [],
+                named: {}
+            }
+        });
     }
 
     async o(pgArgs: PgArgsType) {
@@ -121,6 +133,21 @@ export class MyToolsCoreImpl {
         this.joinPath($p, newPath, newPathStr.startsWith("/"));
 
         await $a!.n.deleteNote($s, $p.join("/"));
+    }
+
+    async swp(pgArgs: PgArgsType) {
+        const { $args } = pgArgs;
+        
+        const $tb = await this.tb();
+        const $ld = await $a!.ld();
+
+        let $p = $tb.p1;
+        $tb.p1 = $tb.p2;
+        $tb.p2 = $p;
+        await this.tb($tb);
+        $p = this.p($tb, $ld);
+
+        return $p;
     }
 }
 
