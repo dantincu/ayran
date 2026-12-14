@@ -10,6 +10,8 @@ export class MyToolsCoreImpl {
         this.funcs["mov"] = this.mov;
         this.funcs["sap"] = this.sap;
         this.funcs["swp"] = this.swp;
+        this.funcs["logData"] = this.logData;
+        this.funcs["logTabData"] = this.logTabData;
 
         for (let key of Object.keys(this.funcs)) {
             this.funcs[key] = this.funcs[key].bind(this);
@@ -185,13 +187,51 @@ export class MyToolsCoreImpl {
 
     async sap(pgArgs: PgArgsType) {
         let $tb = await this.tb();
+        const srcTbIdx = pgArgs.$args.args[1] as string | undefined;
+        let $srcTb = ((srcTbIdx ?? null) === null) ? $tb : await $a!.tb(parseInt(srcTbIdx!));
         const $ld = await $a!.ld();
-        let $p = this.p($tb, $ld);
+        let $p = this.p($srcTb, $ld);
         $tb = this.sp($tb, $ld, $p, false);
         await this.tb($tb);
         $p = this.p($tb, $ld);
 
         return $p;
+    }
+
+    async logData(pgArgs: PgArgsType) {
+        const $ld = await $a!.ld();
+        $a!.cons.log([{
+            value: $ld,
+            expandTo: -1
+        }]);
+    }
+
+    async logTabData(pgArgs: PgArgsType) {
+        const tabIdxStrArr = pgArgs.$args.args.slice(1).filter(arg => (arg as string | undefined)?.length) as string[];
+        const tabIdxArr: number[] = [];
+
+        for (let idxStr of tabIdxStrArr) {
+            const partsArr = idxStr.split("..");
+
+            if (partsArr.length === 1) {
+                tabIdxArr.push(parseInt(partsArr[0]))
+            } else {
+                const stIdx = parseInt(partsArr[0]);
+                const endIdx = parseInt(partsArr[1]);
+                tabIdxArr.push(...Array.from({ length: endIdx - stIdx + 1 }, (_, i) => stIdx + i));
+            }
+        }
+
+        const tabsArr: LocalTabData[] = [];
+
+        for (let idx of tabIdxArr) {
+            tabsArr.push(await $a!.tb(idx));
+        }
+
+        $a!.cons.log([{
+            value: tabsArr,
+            expandTo: Number.MAX_VALUE
+        }]);
     }
 }
 
