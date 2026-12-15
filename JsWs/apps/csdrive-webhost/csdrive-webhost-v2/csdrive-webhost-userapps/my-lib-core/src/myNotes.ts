@@ -33,6 +33,36 @@ const notesInRange = async ($a: MyLibCoreNamespace, $s: FileSource, parent: stri
     return max > 0 ? inRange.slice(0, max) : inRange;
 };
 
+// The indexes `count` notes moved into `parent` get when a destination start index is given: from `start` on, in its
+// interval's direction and never past that interval's end (the notes go into `start`'s interval, whichever they came
+// from). Filling gaps, they take the free indexes from `start` on, skipping the used ones; otherwise they take
+// consecutive indexes from `start`, or — when an index at or past `start` is used already — from just past the furthest
+// such one. `null` when the interval runs out first.
+const indexesFrom = async ($a: MyLibCoreNamespace, $s: FileSource, parent: string, start: number | null,
+        given: number | string, count: number, fillGaps: boolean) => {
+    const ix = $a.notes.indexes;
+    if (start === null || !Number.isInteger(start)) {
+        throw new Error(`"${given}" isn't an index.`);
+    }
+    const interval = ix.intervalOf(start);
+    if (!interval) {
+        throw new Error(`The index ${ix.indexText(start)} is outside every interval of indexes.`);
+    }
+    const step = ix.descends(interval) ? -1 : 1;
+    const used = new Set($a.notes.notes.usedIndexes((await $s.list(parent, true)).entries.map(e => e.name)));
+    let first = start;
+    if (!fillGaps) {
+        for (let index = start; ix.inInterval(interval, index); index += step) {
+            if (used.has(index)) first = index + step;
+        }
+    }
+    const out: number[] = [];
+    for (let index = first; ix.inInterval(interval, index) && out.length < count; index += step) {
+        if (!used.has(index)) out.push(index);
+    }
+    return out.length === count ? out : null;
+};
+
 export const n: MyNotesApi = {
     loadAncestors: async ($s: FileSource, $p: string) => $wa(async ($a) => {
         const ancs: NoteRef[] = $p === "" ? [] : [(await $a.notes.notes.read($s, $p))!];
@@ -132,15 +162,28 @@ export const n: MyNotesApi = {
         }
         return notes;
     }),
-    // Moves the same kind of range under `$destnParentPath`, in their order, each taking the next free index of the
-    // interval there, as `moveNote` does. No index normalization. Resolves to the notes as they are now.
-    moveNotes: async ($s: FileSource, $parentPath: string, $startIndex: number | string, $max: number, $destnParentPath: string) => $wa(async $a => {
+    // Moves the same kind of range under `$destnParentPath`, in their order. With a negative `$destnStartIndex` each
+    // keeps its interval and takes its next free index there (`$fillGaps`: the first free ones), as `moveNote` does;
+    // otherwise they take indexes from `$destnStartIndex` on, in its interval (see `indexesFrom`). No index
+    // normalization. Resolves to the notes as they are now.
+    moveNotes: async (
+            $s: FileSource,
+            $parentPath: string,
+            $startIndex: number | string,
+            $max: number,
+            $destnParentPath: string,
+            $destnStartIndex: number | string,
+            $fillGaps: boolean) => $wa(async $a => {
         const notes = await notesInRange($a, $s, trimPath($parentPath), $startIndex, $max);
         if (notes.length === 0) {
             return [];
         }
         const parent = trimPath($destnParentPath);
-        const indexes = await $a.notes.notes.indexesForPasteKeepingIntervals($s, parent, notes, "next");
+        const negative = typeof $destnStartIndex === "number" ? $destnStartIndex < 0 : /^\s*-/.test($destnStartIndex);
+        const destnStart = typeof $destnStartIndex === "number" ? $destnStartIndex : $a.notes.indexes.parseIndex($destnStartIndex);
+        const indexes = negative
+            ? await $a.notes.notes.indexesForPasteKeepingIntervals($s, parent, notes, $fillGaps ? "gaps" : "next")
+            : await indexesFrom($a, $s, parent, destnStart, $destnStartIndex, notes.length, $fillGaps);
         if (!indexes) {
             throw new Error(`Their interval doesn't have ${notes.length} free indexes left in "${parent}".`);
         }

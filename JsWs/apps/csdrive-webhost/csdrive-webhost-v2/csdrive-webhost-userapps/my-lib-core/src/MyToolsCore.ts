@@ -163,13 +163,23 @@ export class MyToolsCoreImpl {
         const { $args, $s } = pgArgs;
         const $startIndex = $args.args[1] as string ?? "";
         const $max = parseInt($args.args[2] as string ?? "1");
+        const $endIndex = $args.args[3] as string ?? "-1";
+        const $fillGaps = $args.args[4] as string ?? "0";
         
         const $tb = await this.tb();
         const $ld = await $a!.ld();
         const $p = [...this.p($tb, $ld)];
 
         const $destnParentPath = [...this.p($tb, $ld, false)];
-        await $a!.n.moveNotes($s, $p.join("/"), $startIndex, $max, $destnParentPath.join("/"));
+
+        await $a!.n.moveNotes(
+            $s,
+            $p.join("/"),
+            $startIndex,
+            $max,
+            $destnParentPath.join("/"),
+            $endIndex,
+            $fillGaps === "0" ? false : true);
     }
 
     async swp(pgArgs: PgArgsType) {

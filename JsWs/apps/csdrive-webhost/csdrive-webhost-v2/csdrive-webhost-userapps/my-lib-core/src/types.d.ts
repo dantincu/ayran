@@ -81,9 +81,18 @@ declare global {
         /** Deletes the child notes of `$parentPath` from `$startIndex` on, in its interval's direction, at most `$max` (0 or less: all) and
          * never past the end of that interval. No index normalization. Resolves to the notes deleted. */
         deleteNotes: ($s: FileSource, $parentPath: string, $startIndex: number | string, $max?: number) => Promise<NoteRef[]>,
-        /** Moves the same range under `$destnParentPath`, each taking the next free index of its interval there. No index
-         * normalization. Resolves to the notes as they are now. */
-        moveNotes: ($s: FileSource, $parentPath: string, $startIndex: number | string, $max: number, $destnParentPath: string) => Promise<NoteRef[]>,
+        /** Moves the same range under `$destnParentPath`. A negative `$destnStartIndex`: each keeps its interval and takes its
+         * next free index there (`$fillGaps`: the first free ones). Otherwise they go into `$destnStartIndex`'s interval from that
+         * index on — the free indexes from it (`$fillGaps`), or consecutive ones from it or past the furthest used index at or
+         * beyond it. No index normalization. Resolves to the notes as they are now. */
+        moveNotes: (
+            $s: FileSource,
+            $parentPath: string,
+            $startIndex: number | string,
+            $max: number,
+            $destnParentPath: string,
+            $destnStartIndex: number | string,
+            $fillGaps: boolean) => Promise<NoteRef[]>,
         cmd: {
             trmrk: {
                 /** Runs the ported turmerik tools (_p, _rf, _uc, _ux): every non-empty line of `cmd` is a command, typed as in CMD;
