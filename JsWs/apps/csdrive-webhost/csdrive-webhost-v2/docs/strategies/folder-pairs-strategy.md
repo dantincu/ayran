@@ -97,14 +97,16 @@ numbering's interval decides whether the pair is *its*. With the note system's i
 
 | kind | interval | digits | example |
 |---|---|---|---|
-| note items (the default kind) | `999` → `401`, descending | 3 | `999-…` |
+| note items (the default kind) | `999` → `600`, descending | 3 | `999-…` |
 | primary note sections | `199` → `111`, descending | 3 | `199-…` |
 | secondary note sections | `299` → `201`, descending | 3 | `299-…` |
 | ternary note sections | `399` → `301`, descending | 3 | `399-…` |
+| quaternary note sections | `599` → `400`, descending | 3 | `599-…` |
+| the note archive section | `109` → `101`, descending | 3 | `109-…` |
 | internal folder pairs | the constants `1`, `2`, `3` (not computed) | 2 | `01-[note-files]`, `02-[note-internals]`, `03-[note-book]` |
 
 A name with **two digits** can only be one of the internal pairs; one with **three digits** is a note item or a section, told apart by the interval its
-index falls in (`999`–`401` an item, `399`–`301` a ternary section, `299`–`201` a secondary one, `199`–`111` a primary one). The "full name part" of the
+index falls in (`999`–`600` an item, `599`–`400` a quaternary section, `399`–`301` a ternary section, `299`–`201` a secondary one, `199`–`111` a primary one). The "full name part" of the
 internal pairs is a fixed string in brackets, which is fine — it is whatever comes after the first dash.
 
 **Where the numberings are defined.** `folder_pairs.rs` holds the *mechanism* only — `Interval`, `Indexing`, `Numbering`, the temporary prefix,

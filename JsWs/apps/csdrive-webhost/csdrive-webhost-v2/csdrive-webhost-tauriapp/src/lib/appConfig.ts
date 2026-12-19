@@ -34,6 +34,7 @@ interface AppConfig {
       primarySections: NumberingDef
       secondarySections: NumberingDef
       ternarySections: NumberingDef
+      quaternarySections: NumberingDef
       archiveSection: NumberingDef
     }
     internals: { noteFiles: NumberingDef; noteInternals: NumberingDef; notebook: NumberingDef }

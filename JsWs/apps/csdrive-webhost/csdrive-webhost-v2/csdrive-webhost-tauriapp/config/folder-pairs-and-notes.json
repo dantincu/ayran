@@ -20,10 +20,11 @@
     },
     "markdown": { "prefix": "0-", "suffix": "[note].md" },
     "numberings": {
-      "noteItems": { "label": "Note items", "prefix": "", "from": 999, "to": 401, "digits": 3, "indexing": "afterLargest" },
+      "noteItems": { "label": "Note items", "prefix": "", "from": 999, "to": 600, "digits": 3, "indexing": "afterLargest" },
       "primarySections": { "label": "Primary note sections", "prefix": "", "from": 199, "to": 111, "digits": 3, "indexing": "afterLargest" },
       "secondarySections": { "label": "Secondary note sections", "prefix": "", "from": 299, "to": 201, "digits": 3, "indexing": "afterLargest" },
       "ternarySections": { "label": "Ternary note sections", "prefix": "", "from": 399, "to": 301, "digits": 3, "indexing": "afterLargest" },
+      "quaternarySections": { "label": "Quaternary note sections", "prefix": "", "from": 599, "to": 400, "digits": 3, "indexing": "afterLargest" },
       "archiveSection": { "label": "Note Archive Section", "prefix": "", "from": 109, "to": 101, "digits": 3, "indexing": "afterLargest" }
     },
     "internals": {

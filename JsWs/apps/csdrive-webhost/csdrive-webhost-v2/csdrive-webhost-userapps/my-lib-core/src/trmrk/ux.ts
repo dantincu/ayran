@@ -6,7 +6,7 @@
 //
 // A mapping is `src:trg` — each a comma-separated list of an index (`199`) or a range (`190-`, `-150`, `-`, `190-180`) — and
 // `src::trg` swaps the two. With none, the notes of the interval are renumbered from its start, closing the gaps. Section
-// ranks are 1, 2, 3 (primary, secondary, ternary); a section with no rank is the archive section (the tools' 100-109).
+// ranks are 1, 2, 3, 4 (primary, secondary, ternary, quaternary); a section with no rank is the archive section (the tools' 100-109).
 
 import { readChildren, reassignIndexes, type NoteRef } from '@app/system/notes/noteModel'
 import { NOTE_INTERVALS, NOTE_ITEMS, descends, inInterval, indexText, type NoteInterval } from '@app/system/notes/noteIndexes'
@@ -17,7 +17,7 @@ import type { Ctx } from './ctx'
 
 const byKey = (key: string) => NOTE_INTERVALS.find((i) => i.key === key)!
 
-/** The interval of a section rank (`1`, `2`, `3`), or the archive section with none. */
+/** The interval of a section rank (`1`, `2`, `3`, `4`), or the archive section with none. */
 export function sectionInterval(rank: string | null | undefined): NoteInterval {
   switch (rank ?? '') {
     case '':
@@ -28,8 +28,10 @@ export function sectionInterval(rank: string | null | undefined): NoteInterval {
       return byKey('secondarySections')
     case '3':
       return byKey('ternarySections')
+    case '4':
+      return byKey('quaternarySections')
     default:
-      throw new Error(`There is no note section rank "${rank}" (1, 2 or 3; none for the archive section).`)
+      throw new Error(`There is no note section rank "${rank}" (1, 2, 3 or 4; none for the archive section).`)
   }
 }
 

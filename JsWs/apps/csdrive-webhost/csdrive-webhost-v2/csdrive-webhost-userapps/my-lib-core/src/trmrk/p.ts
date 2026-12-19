@@ -272,7 +272,7 @@ function printConfig(ctx: Ctx, values: string[]): void {
 const P_HELP = `_p — makes a pair of folders, or a tree of them (Turmerik.MkFsDirsPair)
 
   <title> [<short name>] [<join string>]   per node; the short name defaults to the next index
-  :n               a note item          :s[:<rank>]  a note section (1, 2, 3; none: the archive section)
+  :n               a note item          :s[:<rank>]  a note section (1, 2, 3, 4; none: the archive section)
   :nb / :ni / :nf  the notebook's / the note internals / the note files pair (inside a new note with :n or :s)
   :t:<title>       the title, when the first argument is left empty
   :url:<url>       adds a link to the url to the md file; :url:-:<url> takes the title from the url,

@@ -72,6 +72,7 @@ pub struct NoteNumberings {
     pub primary_sections: NumberingConfig,
     pub secondary_sections: NumberingConfig,
     pub ternary_sections: NumberingConfig,
+    pub quaternary_sections: NumberingConfig,
     pub archive_section: NumberingConfig,
 }
 
@@ -168,6 +169,7 @@ pub fn validate(config: &Config) -> Result<(), String> {
         ("primarySections", &n.primary_sections),
         ("secondarySections", &n.secondary_sections),
         ("ternarySections", &n.ternary_sections),
+        ("quaternarySections", &n.quaternary_sections),
         ("archiveSection", &n.archive_section),
         ("noteFiles", &internals.note_files),
         ("noteInternals", &internals.note_internals),
@@ -185,8 +187,8 @@ pub fn validate(config: &Config) -> Result<(), String> {
             return Err(format!("{key}: {widest} doesn't fit in {} digits", numbering.digits));
         }
     }
-    // The five numberings of the note items and sections (three digits) share a parent folder: their intervals must not overlap.
-    let kinds: Vec<(&str, &NumberingConfig)> = all[1..6].to_vec();
+    // The six numberings of the note items and sections (three digits) share a parent folder: their intervals must not overlap.
+    let kinds: Vec<(&str, &NumberingConfig)> = all[1..7].to_vec();
     for (i, (a_key, a)) in kinds.iter().enumerate() {
         for (b_key, b) in &kinds[i + 1..] {
             let (a_low, a_high) = (a.from.min(a.to), a.from.max(a.to));
@@ -197,7 +199,7 @@ pub fn validate(config: &Config) -> Result<(), String> {
         }
     }
     // The internals are two digits, so they can never be taken for a three-digit note.
-    for (key, numbering) in &all[6..] {
+    for (key, numbering) in &all[7..] {
         if numbering.digits != 2 || numbering.from != numbering.to || numbering.name.is_empty() {
             return Err(format!("{key}: an internal pair is a constant (one index), of two digits, with a name"));
         }
@@ -218,7 +220,10 @@ mod tests {
         assert_eq!(config.folder_pairs.max_name_part_chars, 100);
         assert_eq!(config.notes.files.children, "[note-children].json");
         let items = &config.notes.numberings.note_items;
-        assert_eq!((items.from, items.to, items.digits), (999, 401, 3));
+        assert_eq!((items.from, items.to, items.digits), (999, 600, 3));
+        let quaternary = &config.notes.numberings.quaternary_sections;
+        assert_eq!((quaternary.from, quaternary.to, quaternary.digits), (599, 400, 3));
+        assert_eq!(quaternary.indexing, IndexingConfig::AfterLargest);
         assert_eq!(items.indexing, IndexingConfig::AfterLargest);
         let archive = &config.notes.numberings.archive_section;
         assert_eq!((archive.from, archive.to, archive.digits), (109, 101, 3));
@@ -238,6 +243,9 @@ mod tests {
         archive_overlap.notes.numberings.archive_section.from = 150;
         archive_overlap.notes.numberings.archive_section.to = 100;
         assert!(validate(&archive_overlap).is_err(), "the archive section running into the primary sections'");
+        let mut quaternary_overlap = good.clone();
+        quaternary_overlap.notes.numberings.quaternary_sections.from = 650;
+        assert!(validate(&quaternary_overlap).is_err(), "the quaternary sections running into the note items'");
         let mut digit_prefix = good.clone();
         digit_prefix.folder_pairs.temporary_prefix = "1_".into();
         assert!(validate(&digit_prefix).is_err());

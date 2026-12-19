@@ -73,7 +73,7 @@ export function usedIndexes(names: Iterable<string>): number[] {
   return used
 }
 
-/** The index for the next note in a folder that holds `names`, in `interval` (the note items' interval, `999`→`401` in the config, by
+/** The index for the next note in a folder that holds `names`, in `interval` (the note items' interval, `999`→`600` in the config, by
  * default — a section's interval when the person chose one for a new note): **one step past the furthest in use** ("after the
  * largest"; gaps stay). `null` when the interval has no room beyond the furthest. */
 export function nextNoteIndex(names: Iterable<string>, interval: NoteInterval = NOTE_ITEMS): string | null {
