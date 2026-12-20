@@ -58,7 +58,7 @@ declare global {
    * registered (with none, it echoes typed characters, Backspace and Enter).
    */
   interface AyranTerminal {
-    /** Changes the grid size (clamped to 400×150); what still fits keeps its place. */
+    /** Changes the grid size (clamped to 4000×150); what still fits keeps its place. */
     resize(cols: number, rows: number): void
     /** Sets one cell; an argument left out keeps that cell's own current value. Out of bounds does nothing. */
     setCell(row: number, col: number, ch?: string, fg?: string, bg?: string): void

@@ -125,7 +125,7 @@ const DEFAULT_COLS = 80
 const DEFAULT_ROWS = 16
 /** A generous ceiling, not a real limit anyone is expected to reach — just enough to stop `resize(1e9, 1e9)`
  * from actually trying to allocate a grid that size. */
-const MAX_COLS = 400
+const MAX_COLS = 4000
 const MAX_ROWS = 150
 /** A row's height in px — kept in step with `.js-playground-term-cell`'s own `height` in `js-playground.css`. */
 const ROW_HEIGHT = 20
@@ -636,47 +636,70 @@ const TerminalPanel = forwardRef<TerminalHandle, TerminalPanelProps>(function Te
     return true
   }
 
-  /** Inserts `text` at the caret, a new line at each `\n`, pushing what follows along. */
-  function insertText(text: string) {
-    const lines = linesOf()
-    let { row, col } = clampPos(caretRef.current?.row ?? 0, caretRef.current?.col ?? 0)
-    for (const raw of text.replace(/\r\n?/g, '\n')) {
-      if (raw === '\n') {
-        const line = lines[row]
-        lines[row] = line.slice(0, col)
-        lines.splice(row + 1, 0, line.slice(col))
-        row++
-        col = 0
-        continue
-      }
-      const line = lines[row].slice()
-      while (line.length < col) line.push({ ch: '', fg: '', bg: '' })
-      line.splice(col, 0, { ch: raw === '\t' ? ' ' : raw, fg: '', bg: '' })
-      lines[row] = line
-      col++
-    }
-    commitLines(lines, { row, col })
-  }
-
-  /** Removes everything from place `a` up to (not including) place `b` — characters, and the line breaks between — and
-   * pulls what follows back to `a`. */
-  function removeBetween(a: { row: number; col: number }, b: { row: number; col: number }) {
-    const lines = linesOf()
+  /** Takes out of `lines` everything from place `a` up to (not including) place `b` — characters, and the line breaks
+   * between — and pulls what follows back to `a`. */
+  function cutLines(lines: Cell[][], a: { row: number; col: number }, b: { row: number; col: number }) {
     const lastRow = lines.length - 1
     const bRow = Math.min(b.row, lastRow)
     const bCol = b.row > lastRow ? Infinity : b.col
     const first = lines[a.row].slice(0, a.col)
     while (first.length < a.col) first.push({ ch: '', fg: '', bg: '' })
     lines.splice(a.row, bRow - a.row + 1, first.concat(lines[bRow].slice(bCol)))
+  }
+
+  /** Where a selection starts, and the place just after its end. */
+  function selectionPlaces(sel: Selection) {
+    const c = colsRef.current
+    const [lo, hi] = selectionBounds(sel)
+    const end = hi + 1
+    return { from: { row: Math.floor(lo / c), col: lo % c }, to: { row: Math.floor(end / c), col: end % c } }
+  }
+
+  /** Inserts `text` at the caret — or in place of `sel` —, a new line at each `\n`, pushing what follows along. When it
+   * wouldn't fit, nothing changes (the selection included) and a warning says why. */
+  function insertText(text: string, sel: Selection | null = null) {
+    const added = text.replace(/\r\n?/g, '\n')
+    const addedLines = added.split('\n')
+    // Checked before anything is built, so a huge paste is refused at once.
+    let fits = addedLines.length <= MAX_ROWS && addedLines.every((line) => line.length < MAX_COLS)
+    if (fits) {
+      const lines = linesOf()
+      let { row, col } = clampPos(caretRef.current?.row ?? 0, caretRef.current?.col ?? 0)
+      if (sel) {
+        const { from, to } = selectionPlaces(sel)
+        cutLines(lines, from, to)
+        row = from.row
+        col = from.col
+      }
+      for (const raw of added) {
+        const line = lines[row]
+        if (raw === '\n') {
+          lines[row] = line.slice(0, col)
+          lines.splice(row + 1, 0, line.slice(col))
+          row++
+          col = 0
+          continue
+        }
+        while (line.length < col) line.push({ ch: '', fg: '', bg: '' })
+        line.splice(col, 0, { ch: raw === '\t' ? ' ' : raw, fg: '', bg: '' })
+        col++
+      }
+      fits = commitLines(lines, { row, col })
+    }
+    if (!fits) console.warn(`That doesn't fit in the terminal: it holds at most ${MAX_ROWS} lines of less than ${MAX_COLS} characters each.`)
+  }
+
+  /** Removes everything from place `a` up to (not including) place `b`. */
+  function removeBetween(a: { row: number; col: number }, b: { row: number; col: number }) {
+    const lines = linesOf()
+    cutLines(lines, a, b)
     commitLines(lines, a)
   }
 
   /** Removes the selected text, joining the lines it spans. */
   function removeSelection(sel: Selection) {
-    const c = colsRef.current
-    const [lo, hi] = selectionBounds(sel)
-    const end = hi + 1
-    removeBetween({ row: Math.floor(lo / c), col: lo % c }, { row: Math.floor(end / c), col: end % c })
+    const { from, to } = selectionPlaces(sel)
+    removeBetween(from, to)
   }
 
   /** Moves the caret (kept on the text); with `extend`, selects from where the selection started (or the caret was) to
@@ -771,8 +794,7 @@ const TerminalPanel = forwardRef<TerminalHandle, TerminalPanelProps>(function Te
     }
     const typed = e.key === 'Enter' ? '\n' : e.key === 'Tab' ? '  ' : e.key.length === 1 ? e.key : null
     if (typed === null) return false
-    if (sel) removeSelection(sel)
-    insertText(typed)
+    insertText(typed, sel)
     return true
   }
 
@@ -833,9 +855,7 @@ const TerminalPanel = forwardRef<TerminalHandle, TerminalPanelProps>(function Te
       return
     }
     if (hasKeyHandlers()) return
-    const sel = selectionRef.current
-    if (sel) removeSelection(sel)
-    insertText(text)
+    insertText(text, selectionRef.current)
   }
 
   /** The caret place under the pointer: before the character pressed, or after it when pressed on its right half; at the
@@ -882,10 +902,11 @@ const TerminalPanel = forwardRef<TerminalHandle, TerminalPanelProps>(function Te
   // One line per row: wrapping on, a row wider than the panel flows onto more lines (`flex-wrap`); off, it keeps its
   // width and the terminal scrolls sideways.
   const rowIndexes = Array.from({ length: rows }, (_, r) => r)
-  /** How many of a row's cells are drawn. All of them, except when wrapping in a grid wider than the panel: then a row's
-   * blank cells past the panel's width are left out, so only a row with something out there wraps onto more lines. */
+  /** How many of a row's cells are drawn. All of them, except in a grid wider than the panel: then a row's blank cells past
+   * the panel's width are left out — so only a row with something out there wraps onto more lines, and one very long line
+   * doesn't make every other row draw as many cells. */
   const drawnCols = (row: number): number => {
-    if (!wrapLines || fitCols <= 0 || cols <= fitCols) return cols
+    if (fitCols <= 0 || cols <= fitCols) return cols
     let n = fitCols
     for (let col = cols - 1; col >= fitCols; col--) {
       const cell = grid[row * cols + col]
