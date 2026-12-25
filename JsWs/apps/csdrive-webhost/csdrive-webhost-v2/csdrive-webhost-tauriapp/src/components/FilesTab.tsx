@@ -34,7 +34,7 @@ import FileExplorerModal from './FileExplorerModal'
 import PathStyleModal from './PathStyleModal'
 import { absolutePathFrom, relativePathFrom } from '../lib/relativePath'
 import { useScrollAutohide } from '../lib/scrollAutohide'
-import { useEditorHeaderActionsWrap } from '../lib/editorHeaderActions'
+import { useEditorHeaderActionsWrap, useEditorHeaderChord } from '../lib/editorHeaderActions'
 import DetailsModal, { type DetailField } from './DetailsModal'
 import GoToPathModal from './GoToPathModal'
 import PdfConvertModal from './PdfConvertModal'
@@ -219,7 +219,8 @@ export default function FilesTab() {
   // The editor's own header doubles as an autohiding header (`useScrollAutohide` — see CLAUDE.md's "Top bar
   // autohide and nested scrollable content"); the Files tab has no counterpart "global" top bar to sync with
   // (that's a Notes-only concept), so this is scroll-driven only, same as the Help tab's own header.
-  const [editorHeaderHidden] = useScrollAutohide()
+  const [editorHeaderHidden, showEditorHeader, hideEditorHeader] = useScrollAutohide()
+  useEditorHeaderChord(editorHeaderHidden, showEditorHeader, hideEditorHeader)
   const { headerRef: editorHeaderRef, leadingRef: editorHeaderLeadingRef, actionsRef: editorHeaderActionsRef, wrap: editorHeaderActionsWrap } = useEditorHeaderActionsWrap()
   const [renaming, setRenaming] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')

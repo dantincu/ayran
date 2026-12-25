@@ -84,7 +84,7 @@ import {
   videoTranscodeProgress,
 } from '../../lib/secondaryWindows'
 import { useScrollAutohide } from '../../lib/scrollAutohide'
-import { useEditorHeaderActionsWrap } from '../../lib/editorHeaderActions'
+import { useEditorHeaderActionsWrap, useEditorHeaderChord } from '../../lib/editorHeaderActions'
 import { findMarkdown, readNote } from './noteModel'
 import { isNoteQuery, resolveLinkedPath, type LinkHit } from '../../lib/textLinks'
 import { getAppState, setAppState } from '../../lib/appState'
@@ -322,7 +322,8 @@ export default function NotesApp({
   const [customTextLocations, setCustomTextLocations] = useState<CustomTextLocation[] | null>(null)
   // The editor's own header doubles as an autohiding header (`useScrollAutohide` — see CLAUDE.md's "Top bar
   // autohide and nested scrollable content"), following the same "show it" trigger as Notes' own top bar.
-  const [editorHeaderHidden, showEditorHeader] = useScrollAutohide()
+  const [editorHeaderHidden, showEditorHeader, hideEditorHeader] = useScrollAutohide()
+  useEditorHeaderChord(editorHeaderHidden, showEditorHeader, hideEditorHeader, () => editing !== null)
   const { headerRef: editorHeaderRef, leadingRef: editorHeaderLeadingRef, actionsRef: editorHeaderActionsRef, wrap: editorHeaderActionsWrap } = useEditorHeaderActionsWrap()
   useEffect(() => {
     const stop = onShowTopBar(showEditorHeader)

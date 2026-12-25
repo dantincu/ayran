@@ -10,7 +10,7 @@ import { onShowTopBar, openExternalSite, openNoteTab, syncRefreshWithoutScroll, 
 import { resolveLinkedPath, type LinkHit } from '../../lib/textLinks'
 import { absolutePathFrom, relativePathFrom } from '../../lib/relativePath'
 import { useScrollAutohide } from '../../lib/scrollAutohide'
-import { useEditorHeaderActionsWrap } from '../../lib/editorHeaderActions'
+import { useEditorHeaderActionsWrap, useEditorHeaderChord } from '../../lib/editorHeaderActions'
 import { findMarkdown, readNote, renameNote, titleFromMarkdown, touchNote, type NoteRef } from './noteModel'
 import type { FileVersion } from './sources'
 import { reportNotePlace, type Place, type Tab } from './tabs'
@@ -71,7 +71,8 @@ export default function NoteEditPage({
   // This page's own header doubles as an autohiding header (`useScrollAutohide` — see CLAUDE.md's "Top bar
   // autohide and nested scrollable content"), and follows the same "show it" trigger as Notes' own top bar, so
   // the admin-app's "show top bar" reveals both together.
-  const [headerHidden, showHeader] = useScrollAutohide()
+  const [headerHidden, showHeader, hideHeader] = useScrollAutohide()
+  useEditorHeaderChord(headerHidden, showHeader, hideHeader)
   const { headerRef, leadingRef, actionsRef, wrap: actionsWrap } = useEditorHeaderActionsWrap()
   useEffect(() => {
     const stop = onShowTopBar(showHeader)

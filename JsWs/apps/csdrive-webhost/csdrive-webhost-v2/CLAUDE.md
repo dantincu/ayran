@@ -5949,6 +5949,8 @@ asking (the entry goes). The two pages that aren't React share one plain-JS hand
 the markdown bootstrap at `/*CSDRIVE_TOP_BAR_KEYS*/`): it lets Ctrl+K reach the page and only takes the letter that completes one
 of these chords within 3 seconds.
 
+**Ctrl+K, H** (`useEditorHeaderChord`, `lib/editorHeaderActions.ts`; asked for directly) does the same for an editor page's own header — the row with the title, which hides on scrolling down — in all three editors (`NoteEditPage`, `NotesApp`'s editor, the Files tab's): shows it and focuses its first button, or hides it when it already has the focus. Not remembered: it's the scroll-driven hiding, not a choice of the tab's.
+
 **An html page opened from Notes now has the same top bar** (`hosted_top_bar.rs`): Back, Suspend, Close this tab, Close this
 window, the tab's label (or the page's own `<title>` when the page never labels its tab) and its own ×. A plain html file has
 nothing of ours in it, so the bar is a script every secondary window's page gets — desktop: an initialization script added in

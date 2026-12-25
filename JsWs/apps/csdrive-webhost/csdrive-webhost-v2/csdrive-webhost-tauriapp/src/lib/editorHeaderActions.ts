@@ -1,3 +1,4 @@
+import { useChord } from './chords'
 import { useCallback, useRef, useState } from 'react'
 
 /** Reserved for the title even when the trailing action buttons share its line — enough for a handful of
@@ -92,4 +93,21 @@ export function useEditorHeaderActionsWrap() {
   )
 
   return { headerRef, leadingRef, actionsRef, wrap }
+}
+
+/** Ctrl+K, H on an editor page: shows its own header (the row with the title, which hides on scrolling down) and
+ * focuses its first button — or, when the header already has the focus, hides it. `show`/`hide` are the header's
+ * `useScrollAutohide` pair; `enabled` says whether an editor's header is on screen at all. */
+export function useEditorHeaderChord(hidden: boolean, show: () => void, hide: () => void, enabled: () => boolean = () => true): void {
+  useChord('h', "Show the editor's header (the row with the title) and focus it — or hide it", () => {
+    const header = document.querySelector<HTMLElement>('.editor-top-bar')
+    if (!header) return
+    if (!hidden && header.contains(document.activeElement)) {
+      ;(document.activeElement as HTMLElement).blur()
+      hide()
+      return
+    }
+    show()
+    header.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true })
+  }, () => enabled() && document.querySelector('.editor-top-bar') !== null)
 }
