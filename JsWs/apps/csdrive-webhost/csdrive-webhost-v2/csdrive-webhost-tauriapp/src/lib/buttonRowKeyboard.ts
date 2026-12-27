@@ -149,7 +149,10 @@ export function useButtonRowKeyboard() {
       // to both rows alike, since both match `ROW_SELECTOR`). Scoped the same way Alt+Shift+J's own lookup
       // is: the open modal if there is one, else the page's own `.tab-content` — so this only ever jumps
       // between the *one* primary and the *one* secondary row that actually belong to what's on screen.
-      if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      // A row laid out as a column (`data-vertical` — a popup's stacked choices) is a list: Up/Down move through
+      // it like Left/Right, never to another row.
+      const vertical = row.matches('[data-vertical]')
+      if (!vertical && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
         const inPrimary = row.matches('[data-primary-actions]')
         const inSecondary = row.matches('[data-secondary-actions]')
         if (inPrimary || inSecondary) {
@@ -181,6 +184,14 @@ export function useButtonRowKeyboard() {
           next = at + 1
           break
         case 'ArrowLeft':
+          next = at - 1
+          break
+        case 'ArrowDown':
+          if (!vertical || e.shiftKey) return
+          next = at + 1
+          break
+        case 'ArrowUp':
+          if (!vertical || e.shiftKey) return
           next = at - 1
           break
         case 'Home':

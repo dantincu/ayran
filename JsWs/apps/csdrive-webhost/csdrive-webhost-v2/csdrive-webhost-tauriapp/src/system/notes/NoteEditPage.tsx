@@ -372,8 +372,9 @@ export default function NoteEditPage({
         <PathStyleModal
           relative={pathChoice.relative}
           absolute={pathChoice.absolute}
+          image={pathChoice.image}
           onPick={(inserted) => {
-            editorRef.current?.insertAtCursor(pathChoice.image ? `![](${inserted})` : inserted)
+            editorRef.current?.insertAtCursor(inserted)
             setPathChoice(null)
           }}
           onClose={() => setPathChoice(null)}

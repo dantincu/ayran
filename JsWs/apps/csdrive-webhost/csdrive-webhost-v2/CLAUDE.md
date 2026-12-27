@@ -3311,7 +3311,9 @@ the file being edited is already in (never a cross-account picker, since a relat
 only makes sense within one storage), with its own current folder persisted per `persistKey` (the file being
 edited). Picking a name warns, rather than silently overwriting, if it collides with something already
 there. The caller wraps the result the same way "Insert a path…" already does — the same relative/absolute
-`PathStyleModal` choice — just prefixed `![](...)` instead of inserted bare.
+`PathStyleModal` choice, given `image` so it offers four: a markdown image (`![](...)`) or the plain path (asked
+for directly), each relative or absolute. Its buttons are a column marked `data-vertical`, which makes `buttonRowKeyboard.ts` move
+through them with Up/Down too, as in a list.
 
 **"Insert custom text at the caret"** is the one genuinely new piece of language in this app: a small
 templating mini-language, a per-notebook, multi-location, JSON-aware file/folder **merge**, and a browsing

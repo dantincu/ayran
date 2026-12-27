@@ -172,6 +172,7 @@ text box in the app.
 | **Ctrl+N** | "Create image from the clipboard…": moves the focus to the **file name** box. |
 | **Alt+J** | In the popup that asks for a snippet's own variables (after picking one with at least one `{name}` in it): with no text box in it already focused, focuses the **first** variable's own box — already focused the moment the popup opens. |
 | **Enter** | In "Create image from the clipboard…"'s own file name box: the same as pressing **Create**. |
+| **↑ / ↓**, **Home / End**, **Page Up / Page Down**, the fast-nav Alt+ keys | In the popup that follows — **Insert this image** (markdown image or plain path, each relative or absolute) and, after "Insert a path…", **Insert this path** — move between its choices like a list (the first is focused when it opens; ←/→ work too). **Enter** inserts the focused one, **Esc** leaves the choices. |
 
 ## JS Playground
 
