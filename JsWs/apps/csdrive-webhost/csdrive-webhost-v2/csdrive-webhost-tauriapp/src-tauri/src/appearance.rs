@@ -296,6 +296,53 @@ pub struct Appearance {
     /// from one window reaching another's `applyAppearance` before that window's own cache of the saved list
     /// happened to be refreshed).
     pub custom: Option<CustomTheme>,
+    /// The colours being shown, light and dark, whichever of the three they come from (`generated`, `custom` or
+    /// the catalog theme `theme` names) — for a page that isn't the frontend's own and so has no copy of the
+    /// catalog (`src/lib/themes.ts`): a note opened as a web app sets them as CSS variables (`markdown.rs`).
+    pub colors: ThemePair,
+}
+
+/// A theme's light and dark colours.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct ThemePair {
+    pub light: ThemeColors,
+    pub dark: ThemeColors,
+}
+
+/// The light and dark colours of the catalog theme `id`, read from the frontend's own catalog (`src/lib/themes.ts`,
+/// compiled in) — its `theme('id', 'Name', 'Family', p(…8 colours…), p(…))` calls, the same lines
+/// `the_theme_list_is_the_catalogs` reads. A catalog theme has no separate text accent, so `accent_text` is its accent.
+pub fn catalog_colors(id: &str) -> Option<ThemePair> {
+    const CATALOG: &str = include_str!("../../src/lib/themes.ts");
+    let start = CATALOG.find(&format!("theme('{id}',"))?;
+    let rest = &CATALOG[start..];
+    let end = rest.find(")),")?;
+    let call = &rest[..end];
+    let palettes: Vec<Vec<String>> = call
+        .split("p(")
+        .skip(1)
+        .map(|part| part.split(')').next().unwrap_or("").split(',').map(|c| c.trim().trim_matches('\'').to_string()).collect())
+        .collect();
+    let colors = |v: &Vec<String>| -> Option<ThemeColors> {
+        if v.len() != 8 || !v.iter().all(|c| hex_color_valid(c)) {
+            return None;
+        }
+        Some(ThemeColors {
+            bg: v[0].clone(),
+            fg: v[1].clone(),
+            muted: v[2].clone(),
+            border: v[3].clone(),
+            accent: v[4].clone(),
+            accent_fg: v[5].clone(),
+            accent_text: v[4].clone(),
+            panel: v[6].clone(),
+            hover: v[7].clone(),
+        })
+    };
+    match palettes.as_slice() {
+        [light, dark] => Some(ThemePair { light: colors(light)?, dark: colors(dark)? }),
+        _ => None,
+    }
 }
 
 impl Appearance {
@@ -305,7 +352,14 @@ impl Appearance {
             "light" => Some(false),
             _ => None,
         };
-        Appearance { theme, mode, dark, rotation, generated, previous_generated, custom }
+        let colors = if let Some(g) = &generated {
+            ThemePair { light: g.light.clone(), dark: g.dark.clone() }
+        } else if let Some(c) = &custom {
+            ThemePair { light: c.light.clone(), dark: c.dark.clone() }
+        } else {
+            catalog_colors(&theme).or_else(|| catalog_colors(DEFAULT_THEME)).expect("the default theme is in the catalog")
+        };
+        Appearance { theme, mode, dark, rotation, generated, previous_generated, custom, colors }
     }
 }
 
@@ -892,6 +946,16 @@ mod tests {
         assert!(!valid_theme("a/b"));
         assert!(valid_mode("dark") && valid_mode("light") && valid_mode("system"));
         assert!(!valid_mode("auto"));
+    }
+
+    #[test]
+    fn every_catalog_theme_has_its_colours() {
+        for id in THEME_IDS {
+            assert!(catalog_colors(id).is_some(), "{id}");
+        }
+        let orange = catalog_colors("ayran-orange").unwrap();
+        assert_eq!((orange.light.bg.as_str(), orange.light.accent.as_str(), orange.dark.bg.as_str(), orange.dark.hover.as_str()), ("#ffffff", "#d04a0b", "#16181d", "#20242c"));
+        assert!(catalog_colors("nope").is_none());
     }
 
     #[test]

@@ -528,6 +528,24 @@ const BOOTSTRAP: &str = "
   }
   var win = t.webviewWindow.getCurrentWebviewWindow()
   win.listen('tab-navigate', function () { location.reload() })
+  // The app's theme, as CSS variables on the root element — the same names the admin-app and Notes are styled with
+  // (`--bg`, `--fg`, `--muted`, `--border`, `--accent`, `--accent-fg`, `--accent-text`, `--panel-bg`, `--row-hover`).
+  // Nothing on this page uses them by default; a note's own CSS can (`background: var(--bg)`). Kept live: a theme
+  // chosen anywhere, the rotation, and the device switching between light and dark.
+  var appearance = null
+  var darkQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null
+  function applyTheme() {
+    if (!appearance || !appearance.colors) return
+    var dark = appearance.dark === true || (appearance.dark !== false && !!(darkQuery && darkQuery.matches))
+    var c = dark ? appearance.colors.dark : appearance.colors.light
+    var vars = { 'bg': c.bg, 'fg': c.fg, 'muted': c.muted, 'border': c.border, 'accent': c.accent, 'accent-fg': c.accentFg, 'accent-text': c.accentText, 'panel-bg': c.panel, 'row-hover': c.hover }
+    var root = document.documentElement
+    for (var k in vars) root.style.setProperty('--' + k, vars[k])
+    root.setAttribute('data-theme-mode', dark ? 'dark' : 'light')
+  }
+  t.core.invoke('get_appearance').then(function (a) { appearance = a; applyTheme() }).catch(function () {})
+  win.listen('appearance-changed', function (event) { appearance = event.payload; applyTheme() })
+  if (darkQuery && darkQuery.addEventListener) darkQuery.addEventListener('change', applyTheme)
   win.listen('sync-scroll-to-line', function (event) {
     var line = event.payload && event.payload.line
     if (typeof line !== 'number') return
