@@ -1799,10 +1799,34 @@ select {
    shifting everything Monaco renders (its own scrollbar included) left by that same amount, then snapping
    back right the moment Monaco's layout caught up — a second, independent source of the reported "scrollbar
    flicker," on top of Monaco's own internal thumb jank (see `MonacoCodeEditor.tsx`'s own doc comment).
-   `overflow: hidden` here closes it at the root: there is nothing left that could ever need this box's own
-   scrollbar to appear for Monaco's content, so it never can. */
+   It used to be `overflow: hidden` here, which also cut off Monaco's own hints (a find-widget button's
+   "Close (Escape)" and the rest): they sit just above the widget, at the editor's top, so their top half was
+   hidden — reported as "hidden by the editor header". Now this box lets them out (`visible`, which never shows a
+   scrollbar either) and the clipping moved one level up, to the editor's whole wrapper (the toolbar included),
+   as `overflow: clip` — also never a scrollbar — with a 16px margin so a hint near the right edge isn't cut. */
 .code-editor-monaco {
-  overflow: hidden;
+  overflow: visible;
+}
+
+.code-editor-wrap:has(> .code-editor-monaco) {
+  overflow: clip;
+  overflow-clip-margin: 16px;
+}
+
+/* Monaco's hover hints (a find-widget button's own): on one line (squeezed against the window's edge they wrapped
+   onto two, tall enough to cover the very button they described — Close could no longer be clicked), and letting
+   presses through to whatever is underneath. Monaco sets `width: initial` inline, hence `!important`. */
+.monaco-editor-host .context-view {
+  width: max-content !important;
+}
+
+.monaco-editor-host .workbench-hover.compact,
+.monaco-editor-host .workbench-hover.compact * {
+  white-space: nowrap !important;
+}
+
+.monaco-editor-host .context-view .workbench-hover-container {
+  pointer-events: none;
 }
 
 /* `FindBar.tsx` — floats over `.code-editor`'s own top-right corner, like most editors' Ctrl+F. `.code-editor`

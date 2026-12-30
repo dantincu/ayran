@@ -332,6 +332,10 @@ const MonacoCodeEditor = forwardRef<CodeEditorHandle, Props>(function MonacoCode
   const [canUndo, setCanUndo] = useState(false)
   const [canRedo, setCanRedo] = useState(false)
   const [scrollbarGhost, setScrollbarGhost] = useState<ScrollbarGhost | null>(null)
+  // Whether Monaco's find widget is showing: while it is, the toolbar reserves a slot (`data-text-menu-target`) for
+  // the floating strip `TextFieldMenu` gives the find box (its "…" clipboard menu and, in Notes, the User Action
+  // button), so the strip docks there instead of floating over the find widget at the editor's top-right corner.
+  const [findOpen, setFindOpen] = useState(false)
   const lastVisibleLine = useRef<number | null>(null)
   const effectiveLanguage = language ?? languageOf(fileName)
   // The "Edit or insert a link" popup's own in-flight state — character offsets into the model's plain text,
@@ -420,6 +424,10 @@ const MonacoCodeEditor = forwardRef<CodeEditorHandle, Props>(function MonacoCode
       setCanUndo(true)
       setCanRedo(false)
     })
+    const findState = (editor.getContribution('editor.contrib.findController') as {
+      getState(): { isRevealed: boolean; onFindReplaceStateChange(listener: () => void): { dispose(): void } }
+    } | null)?.getState()
+    const findSub = findState?.onFindReplaceStateChange(() => setFindOpen(findState.isRevealed))
     const scrollSub = editor.onDidScrollChange(() => {
       // Monaco never fires a real DOM `scroll` event (it renders via its own internal transform, not native
       // overflow) — this is the one and only place that's true, so it's reported here unconditionally, not
@@ -557,6 +565,7 @@ const MonacoCodeEditor = forwardRef<CodeEditorHandle, Props>(function MonacoCode
     })
     return () => {
       changeSub.dispose()
+      findSub?.dispose()
       scrollSub.dispose()
       openLinkAction?.dispose()
       editOrInsertLinkAction?.dispose()
@@ -696,6 +705,7 @@ const MonacoCodeEditor = forwardRef<CodeEditorHandle, Props>(function MonacoCode
             </>
           )}
           {extra}
+          {findOpen && <span className="code-editor-menu-slot" data-text-menu-target />}
         </div>
       )}
       <div className="code-editor code-editor-monaco" data-text-menu-anchor>

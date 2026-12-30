@@ -19,11 +19,15 @@ const TRIGGER_SIZE = 34
  * passwords, colours… — don't have a text selection to work with, or shouldn't be copied from). */
 const TEXT_INPUT_TYPES = new Set(['text', 'search', 'url', 'tel'])
 
-/** A box the menu is for: a text editor (a `textarea`) or a single-line text box — unless it, or something around it, says
- * `data-no-text-menu` (the tiny boxes of the popups that close when something outside them is pressed). */
+/** Where the menu never goes: a box that says `data-no-text-menu` (the tiny boxes of the popups that close when something
+ * outside them is pressed). Monaco's find box does get it: `MonacoCodeEditor.tsx` reserves a slot in its toolbar while the
+ * find widget shows, so the strip docks there instead of floating over the widget. */
+const NO_TEXT_MENU = '[data-no-text-menu]'
+
+/** A box the menu is for: a text editor (a `textarea`) or a single-line text box — unless it's one of {@link NO_TEXT_MENU}. */
 function isTextField(target: EventTarget | null): target is Field {
-  if (target instanceof HTMLTextAreaElement) return !target.closest('[data-no-text-menu]')
-  if (target instanceof HTMLInputElement) return TEXT_INPUT_TYPES.has(target.type) && !target.closest('[data-no-text-menu]')
+  if (target instanceof HTMLTextAreaElement) return !target.closest(NO_TEXT_MENU)
+  if (target instanceof HTMLInputElement) return TEXT_INPUT_TYPES.has(target.type) && !target.closest(NO_TEXT_MENU)
   return false
 }
 
