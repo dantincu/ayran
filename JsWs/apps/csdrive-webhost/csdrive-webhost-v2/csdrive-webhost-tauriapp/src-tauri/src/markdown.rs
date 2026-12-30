@@ -84,6 +84,8 @@ img { max-width: 100%; }
   margin-bottom: -16px;
   border-bottom-color: transparent;
 }
+/* A reload that lands scrolled down starts with the bar already collapsed, with no slide (see the bootstrap). */
+#csdrive-top-bar.csdrive-tb-no-anim { transition: none; }
 #csdrive-top-bar button.icon {
   display: inline-flex;
   align-items: center;
@@ -604,12 +606,29 @@ const BOOTSTRAP: &str = "
   // the shared default\" for every other page), so this page's own explicit choice — closed, or shown again —
   // is tracked separately, in its own `app_state` (keyed by this note's own file path, like any other web app's,
   // so it persists per note and never collides with another page's), defaulting to shown when never touched.
-  var persistedHidden = false
-  var scrollHidden = false
+  var HIDE_AFTER_PX = 40, DIRECTION_THRESHOLD_PX = 4
+  // Start the way the page was left, so a reload doesn't show the bar and then slide it away (the whole page
+  // jumping down and back up): scrolled past the top already (the restore above ran before the bar existed), or —
+  // for a page that scrolls a box of its own rather than the window — collapsed when it unloaded. A page whose
+  // own box is back at the top shows it again itself. `persistedHidden` starts as last seen here too, until the
+  // stored choice arrives. Both without the slide, for the first frames only.
+  var BAR_STATE_KEY = 'csdrive-md-bar-state'
+  var lastBarState = null
+  try { lastBarState = sessionStorage.getItem(BAR_STATE_KEY) } catch (e) {}
+  var windowScrolls = document.documentElement.scrollHeight > window.innerHeight + 1
+  var persistedHidden = lastBarState === 'closed'
+  var scrollHidden = windowScrolls ? window.scrollY > HIDE_AFTER_PX : lastBarState === 'scrolled'
+  window.addEventListener('beforeunload', function () {
+    var state = persistedHidden ? 'closed' : bar.classList.contains('csdrive-tb-scroll-hidden') ? 'scrolled' : 'shown'
+    try { sessionStorage.setItem(BAR_STATE_KEY, state) } catch (e) {}
+  })
   function applyBarVisibility() {
     bar.classList.toggle('csdrive-tb-persisted-hidden', persistedHidden)
     bar.classList.toggle('csdrive-tb-scroll-hidden', !persistedHidden && scrollHidden)
   }
+  bar.classList.add('csdrive-tb-no-anim')
+  applyBarVisibility()
+  requestAnimationFrame(function () { requestAnimationFrame(function () { bar.classList.remove('csdrive-tb-no-anim') }) })
   function persistChoice(hidden) {
     persistedHidden = hidden
     applyBarVisibility()
@@ -663,9 +682,11 @@ const BOOTSTRAP: &str = "
   // doc comment): a negative delta that still leaves the page at its own maximum scroll position is the
   // browser's own clamp reacting to the bar's *own* collapse shortening the page, not a real upward scroll, and
   // reading it as one would show the bar again, shrink the page back, and repeat.
-  var HIDE_AFTER_PX = 40, DIRECTION_THRESHOLD_PX = 4
-  var lastScrollY = 0
+  var lastScrollY = window.scrollY
   window.addEventListener('scroll', function () {
+    // A window that doesn't scroll (its page scrolls a box of its own) has nothing to drive the bar: the event is
+    // only the window clamping back to the top.
+    if (document.documentElement.scrollHeight <= window.innerHeight + 1) { lastScrollY = window.scrollY; return }
     var y = window.scrollY
     var delta = y - lastScrollY
     var pinnedAtBottom = y + window.innerHeight >= document.documentElement.scrollHeight - 2
@@ -684,8 +705,11 @@ const BOOTSTRAP: &str = "
     barInfo.innerHTML = tab.topBarHtml || ''
     return t.core.invoke('get_app_state', { key: HIDDEN_KEY })
   }).then(function (stored) {
-    persistedHidden = stored === '1' // anything else (never touched, '0') defaults to shown — see above
-    applyBarVisibility()
+    // Anything else (never touched, '0') defaults to shown — see above. Only the closed state is applied here:
+    // the scroll collapse is already right (and a page scrolling a box of its own may have set it itself).
+    var wasHidden = persistedHidden
+    persistedHidden = stored === '1'
+    if (persistedHidden !== wasHidden) applyBarVisibility()
     var label = { firstRow: [{ text: document.title, bold: true }], secondRow: [{ text: decodeURIComponent(location.pathname.replace(/^\\//, '')) }] }
     var resourceId = decodeURIComponent(location.pathname.replace(/^\\//, '')) + location.search
     return t.core.invoke('update_tab_resource', { tabGuid: tabGuid, tabText: label, resourceType: null, resourceId: resourceId })
@@ -946,7 +970,10 @@ mod tests {
         // Starts shown (`persistedHidden = false`), not following the shared `tabs.top_bar_hidden`/
         // `topBar.autohide` default every other page's bar does — tracked instead in this page's own
         // `app_state`, defaulting to shown when the person has never explicitly closed or re-shown it.
-        assert!(page.contains("var persistedHidden = false"), "{page}");
+        // On a reload it starts as last seen in this window (`BAR_STATE_KEY`), until the stored choice arrives.
+        assert!(page.contains("var persistedHidden = lastBarState === 'closed'"), "{page}");
+        assert!(page.contains("var BAR_STATE_KEY = 'csdrive-md-bar-state'"), "{page}");
+        assert!(page.contains("csdrive-tb-no-anim"), "{page}");
         assert!(page.contains("get_app_state"), "{page}");
         assert!(page.contains("set_app_state"), "{page}");
         assert!(page.contains("var HIDDEN_KEY = 'csdrive-top-bar-hidden'"), "{page}");
