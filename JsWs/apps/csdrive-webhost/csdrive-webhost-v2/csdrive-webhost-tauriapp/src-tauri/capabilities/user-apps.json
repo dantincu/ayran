@@ -90,6 +90,7 @@
     "allow-get-appearance",
     "allow-set-appearance",
     "allow-list-themes",
+    "allow-list-theme-catalog",
     "allow-list-custom-themes",
     "allow-save-custom-theme",
     "allow-delete-custom-theme",

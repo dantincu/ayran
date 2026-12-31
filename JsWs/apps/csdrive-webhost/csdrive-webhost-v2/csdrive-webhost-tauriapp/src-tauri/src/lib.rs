@@ -449,6 +449,7 @@ pub fn run() {
             appearance::set_appearance,
             appearance::set_appearance_rotation,
             appearance::list_themes,
+            appearance::list_theme_catalog,
             appearance::list_custom_themes,
             appearance::save_custom_theme,
             appearance::delete_custom_theme,

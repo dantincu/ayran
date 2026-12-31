@@ -750,6 +750,35 @@ pub fn list_themes() -> Vec<&'static str> {
     THEME_IDS.to_vec()
 }
 
+/// A catalog theme with its name, family and colours — for a page that isn't the frontend's own and so has no copy
+/// of the catalog, to show and apply a theme of its own choosing (a note's web app picking a theme for itself).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct CatalogTheme {
+    pub id: String,
+    pub name: String,
+    pub family: String,
+    pub light: ThemeColors,
+    pub dark: ThemeColors,
+}
+
+/// Every catalog theme, in the catalog's order, with its name, family and colours (read from `src/lib/themes.ts`,
+/// compiled in, like [`catalog_colors`]). Read-only and granted to every window, like `list_themes`; it changes nothing.
+#[tauri::command]
+pub fn list_theme_catalog() -> Vec<CatalogTheme> {
+    const CATALOG: &str = include_str!("../../src/lib/themes.ts");
+    THEME_IDS
+        .iter()
+        .filter_map(|id| {
+            let pair = catalog_colors(id)?;
+            let start = CATALOG.find(&format!("theme('{id}',"))?;
+            let args: Vec<&str> = CATALOG[start..].split('\'').collect();
+            // theme('id', 'Name', 'Family', …: the quoted strings are at odd positions 1, 3, 5.
+            let (name, family) = (args.get(3)?.to_string(), args.get(5)?.to_string());
+            Some(CatalogTheme { id: id.to_string(), name, family, light: pair.light, dark: pair.dark })
+        })
+        .collect()
+}
+
 /// The key colours a generated rotation is currently drawing near, in the order it cycles through them — for the
 /// dialog's own legend and its editable list, rather than a second, hand-kept copy on the frontend that could
 /// drift from the backend's own. Any window (the same read-only trust level as `list_themes`).
@@ -950,6 +979,11 @@ mod tests {
 
     #[test]
     fn every_catalog_theme_has_its_colours() {
+        let catalog = list_theme_catalog();
+        assert_eq!(catalog.len(), THEME_IDS.len());
+        assert_eq!(catalog[0].name, "Ayran orange");
+        assert_eq!(catalog[0].family, "The app");
+        assert_eq!(catalog[0].light.bg, "#ffffff");
         for id in THEME_IDS {
             assert!(catalog_colors(id).is_some(), "{id}");
         }

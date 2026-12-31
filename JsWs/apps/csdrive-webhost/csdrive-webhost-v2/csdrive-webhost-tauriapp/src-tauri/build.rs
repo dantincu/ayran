@@ -81,6 +81,7 @@ fn main() {
             "export_log_file",
             "get_appearance",
             "list_themes",
+            "list_theme_catalog",
             "list_custom_themes",
             "save_custom_theme",
             "delete_custom_theme",

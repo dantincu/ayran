@@ -1,0 +1,26 @@
+html, body { height: 100%; }
+body { display: flex; flex-direction: column; max-width: none; margin: 0; padding: 0; overflow: hidden; box-sizing: border-box; }
+body > #csdrive-top-bar { margin: 0; flex: none; background: var(--panel-bg); border-bottom-color: var(--border); }
+body > #csdrive-top-bar.csdrive-tb-persisted-hidden, body > #csdrive-top-bar.csdrive-tb-scroll-hidden { margin-bottom: 0; border-bottom-width: 0; }
+#note-header { flex: none; display: flex; flex-direction: column; background: var(--panel-bg); border-bottom: 1px solid var(--border); max-height: 70vh; overflow: hidden; transition: max-height 0.25s ease, border-bottom-width 0.25s ease; }
+#note-header.scroll-hidden { max-height: 0; border-bottom-width: 0; }
+#note-header.no-anim { transition: none; }
+#note-header select { font: inherit; max-width: 16em; padding: 2px 4px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); }
+/* The quoted blocks keep the app's own theme (its colours copied onto them, see the script); the rest of the
+   page takes the theme chosen in the header. Nested quotes inherit from the outer one. */
+#note-content blockquote:not(blockquote blockquote) { background: var(--bg); color: var(--fg); padding: 8px 14px; border-radius: 0 8px 8px 0; opacity: 1; }
+#note-header .row { display: flex; align-items: center; gap: 8px; padding: 6px 16px; }
+#note-header button { font: inherit; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); cursor: pointer; }
+#note-header button:hover { background: var(--row-hover); }
+#note-header button[aria-expanded="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+#note-header input { width: 4.5em; font: inherit; text-align: center; padding: 2px 4px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); }
+#note-header input:focus { outline: none; border-color: var(--accent); }
+#note-header input.invalid { border-color: #c00; outline: 1px solid #c00; }
+#note-toc { max-height: 45vh; overflow: auto; margin: 0; padding: 4px 16px 10px; list-style: none; border-top: 1px solid var(--border); }
+#note-toc[hidden] { display: none; }
+#note-toc a { display: flex; gap: 12px; padding: 2px 0; color: var(--fg); text-decoration: none; }
+#note-toc a:hover, #note-toc a:focus { text-decoration: underline; }
+#note-toc a span:first-child { flex: 1; }
+#note-toc a span:last-child { color: var(--muted); }
+#note-scroller { flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; }
+#note-content { max-width: 60rem; margin: 0 auto; padding: 16px; }
