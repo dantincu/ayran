@@ -1,10 +1,13 @@
-// my-large-notes: what a long note opened as a web app (a book's transcript, split into pages by
-// `<div class="page-number">Page N</div>` markers) needs on top of the plain page — its own styles, a header with
-// the contents, a theme picker and a page box, the note scrolling in a box of its own below it, the scroll kept
-// across a reload, and the editor's mirror-scroll and nudges followed.
+// my-notes: what a note opened as a web app gets on top of the plain page. Always: the note's own styles
+// (src/note.css), which take the app's current theme (the colours the page's bootstrap sets as CSS variables). With
+// the header (the default): a header with the contents, a theme picker and a page box (pages split by
+// `<div class="page-number">Page N</div>` markers), the note scrolling in a box of its own below it, the scroll kept
+// across a reload, both headers hiding on scrolling down, and the editor's mirror-scroll and nudges followed.
 //
-// Built (`npm run build`) into one classic script, dist/my-large-notes.js, which the note loads with
-// `<script src="01/code/my-large-notes.js"></script>` (a hard link to the bundle, in the note's own files folder).
+// Built (`npm run build`) into one classic script, dist/my-notes.js, which a note loads with
+// `<script src="01/code/my-notes.js"></script>` (a hard link to the bundle, in the note's own files folder).
+// `<script src="01/code/my-notes.js" data-header="off"></script>` leaves the header out: the page then behaves like
+// any other note's (the window scrolls, the app's own top bar and scroll handling), with only the styles applied.
 // It runs where it is placed, so the note's styles are in place before the rest of the note is drawn.
 import noteCss from './note.css'
 import headerCss from './header.css'
@@ -17,9 +20,12 @@ const noteStyle = document.createElement('style')
 noteStyle.textContent = noteCss
 document.head.appendChild(noteStyle)
 
+// Read while this script runs: `document.currentScript` is only set then.
+const withHeader = (document.currentScript as HTMLScriptElement | null)?.dataset.header !== 'off'
+
 // A header above the note (never over it): the note scrolls in its own box below the header.
 // "Contents" lists the headings, each with its page; the box shows the page at the top of the view and takes a page to go to.
-document.addEventListener('DOMContentLoaded', () => {
+if (withHeader) document.addEventListener('DOMContentLoaded', () => {
   const style = document.createElement('style')
   style.textContent = headerCss
   document.head.appendChild(style)

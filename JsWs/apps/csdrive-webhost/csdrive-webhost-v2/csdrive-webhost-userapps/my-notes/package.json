@@ -1,0 +1,15 @@
+{
+  "name": "my-notes",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Styles (in the app's theme) and, optionally, a header (contents, theme, page box) with scroll handling for a note opened as a web app: bundled into dist/my-notes.js, which a note loads from a hard link in its own files folder.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && esbuild src/main.ts --bundle --format=iife --target=es2022 --loader:.css=text --outfile=dist/my-notes.js",
+    "watch": "esbuild src/main.ts --bundle --format=iife --target=es2022 --loader:.css=text --outfile=dist/my-notes.js --watch"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "~5.9.0"
+  }
+}
