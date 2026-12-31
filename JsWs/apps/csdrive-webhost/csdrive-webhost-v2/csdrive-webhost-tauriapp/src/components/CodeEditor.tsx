@@ -1118,7 +1118,7 @@ const HighlightedEditor = forwardRef<CodeEditorHandle, Props>(function Highlight
     "Insert 2 tabs' indentation at the caret (or indent the lines selected)",
     () => {
       const input = inputRef.current
-      const unit = indentUnitForLanguage(effectiveLanguage, settings?.tabInsertsSpaces ?? false, settings?.tabSpaceCount ?? 4)
+      const unit = indentUnitForLanguage(effectiveLanguage, settings?.tabInsertsSpaces ?? true, settings?.tabSpaceCount ?? 2)
       if (input) applyEdit(applyTab(value, input.selectionStart, input.selectionEnd, unit.repeat(2), false))
     },
     focused,
@@ -1128,7 +1128,7 @@ const HighlightedEditor = forwardRef<CodeEditorHandle, Props>(function Highlight
     "Insert 4 tabs' indentation at the caret (or indent the lines selected)",
     () => {
       const input = inputRef.current
-      const unit = indentUnitForLanguage(effectiveLanguage, settings?.tabInsertsSpaces ?? false, settings?.tabSpaceCount ?? 4)
+      const unit = indentUnitForLanguage(effectiveLanguage, settings?.tabInsertsSpaces ?? true, settings?.tabSpaceCount ?? 2)
       if (input) applyEdit(applyTab(value, input.selectionStart, input.selectionEnd, unit.repeat(4), false))
     },
     focused,
@@ -1314,7 +1314,7 @@ const HighlightedEditor = forwardRef<CodeEditorHandle, Props>(function Highlight
                   const selStart = e.currentTarget.selectionStart
                   const selEnd = e.currentTarget.selectionEnd
                   setTimeout(() => {
-                    const unit = indentUnitForLanguage(effectiveLanguage, settings?.tabInsertsSpaces ?? false, settings?.tabSpaceCount ?? 4)
+                    const unit = indentUnitForLanguage(effectiveLanguage, settings?.tabInsertsSpaces ?? true, settings?.tabSpaceCount ?? 2)
                     applyEdit(applyTab(value, selStart, selEnd, unit, shiftKey))
                   }, 0)
                   return
@@ -1398,7 +1398,7 @@ const HighlightedEditor = forwardRef<CodeEditorHandle, Props>(function Highlight
                   const selStart = e.currentTarget.selectionStart
                   const selEnd = e.currentTarget.selectionEnd
                   setTimeout(() => {
-                    const unit = indentUnitForLanguage(effectiveLanguage, settings?.tabInsertsSpaces ?? false, settings?.tabSpaceCount ?? 4)
+                    const unit = indentUnitForLanguage(effectiveLanguage, settings?.tabInsertsSpaces ?? true, settings?.tabSpaceCount ?? 2)
                     applyEdit(smartEnterEdit(value, selStart, selEnd, unit))
                   }, 0)
                   return
@@ -1598,7 +1598,7 @@ const PlainTextEditor = forwardRef<CodeEditorHandle, Props>(function PlainTextEd
     "Insert 2 tabs' indentation at the caret (or indent the lines selected)",
     () => {
       const input = inputRef.current
-      const unit = indentUnitForLanguage(effectiveLanguage, settings?.tabInsertsSpaces ?? false, settings?.tabSpaceCount ?? 4)
+      const unit = indentUnitForLanguage(effectiveLanguage, settings?.tabInsertsSpaces ?? true, settings?.tabSpaceCount ?? 2)
       if (input) applyEdit(applyTab(value, input.selectionStart, input.selectionEnd, unit.repeat(2), false))
     },
     focused,
@@ -1608,7 +1608,7 @@ const PlainTextEditor = forwardRef<CodeEditorHandle, Props>(function PlainTextEd
     "Insert 4 tabs' indentation at the caret (or indent the lines selected)",
     () => {
       const input = inputRef.current
-      const unit = indentUnitForLanguage(effectiveLanguage, settings?.tabInsertsSpaces ?? false, settings?.tabSpaceCount ?? 4)
+      const unit = indentUnitForLanguage(effectiveLanguage, settings?.tabInsertsSpaces ?? true, settings?.tabSpaceCount ?? 2)
       if (input) applyEdit(applyTab(value, input.selectionStart, input.selectionEnd, unit.repeat(4), false))
     },
     focused,
@@ -1729,7 +1729,7 @@ const PlainTextEditor = forwardRef<CodeEditorHandle, Props>(function PlainTextEd
               const selStart = e.currentTarget.selectionStart
               const selEnd = e.currentTarget.selectionEnd
               setTimeout(() => {
-                const unit = indentUnitForLanguage(effectiveLanguage, settings?.tabInsertsSpaces ?? false, settings?.tabSpaceCount ?? 4)
+                const unit = indentUnitForLanguage(effectiveLanguage, settings?.tabInsertsSpaces ?? true, settings?.tabSpaceCount ?? 2)
                 applyEdit(applyTab(value, selStart, selEnd, unit, shiftKey))
               }, 0)
               return
@@ -1756,7 +1756,7 @@ const PlainTextEditor = forwardRef<CodeEditorHandle, Props>(function PlainTextEd
               const selStart = e.currentTarget.selectionStart
               const selEnd = e.currentTarget.selectionEnd
               setTimeout(() => {
-                const unit = indentUnitForLanguage(effectiveLanguage, settings?.tabInsertsSpaces ?? false, settings?.tabSpaceCount ?? 4)
+                const unit = indentUnitForLanguage(effectiveLanguage, settings?.tabInsertsSpaces ?? true, settings?.tabSpaceCount ?? 2)
                 applyEdit(smartEnterEdit(value, selStart, selEnd, unit))
               }, 0)
               return

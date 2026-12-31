@@ -47,8 +47,8 @@ const DEFAULTS: EditorSettings = {
   wrapLines: true,
   showWhitespace: false,
   lineNumbers: true,
-  tabInsertsSpaces: false,
-  tabSpaceCount: 4,
+  tabInsertsSpaces: true,
+  tabSpaceCount: 2,
   highlightDisabled: false,
   useBuiltInEditor: false,
 }

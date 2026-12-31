@@ -46,7 +46,7 @@ export default function SettingsTab() {
   function commitTabSpaceCount() {
     const n = Number(tabSpaceCountText)
     if (!Number.isInteger(n) || n < 1 || n > 16) {
-      setTabSpaceCountText(String(editorSettings?.tabSpaceCount ?? 4))
+      setTabSpaceCountText(String(editorSettings?.tabSpaceCount ?? 2))
       return
     }
     setEditorSetting('tabSpaceCount', n).catch((e) => setError(String(e)))
@@ -287,7 +287,7 @@ export default function SettingsTab() {
       <label className="checkbox-row">
         <input
           type="checkbox"
-          checked={editorSettings?.tabInsertsSpaces ?? false}
+          checked={editorSettings?.tabInsertsSpaces ?? true}
           onChange={(e) => setEditorFlag('tabInsertsSpaces', e.target.checked)}
         />
         The Tab key inserts{' '}

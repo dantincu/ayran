@@ -4361,7 +4361,7 @@ settings) and re-runs the effect when `effectiveLanguage` changes; `MobileCodeMi
 settings-reconfigure effect, the latter gaining `effectiveLanguage` in its own dependency array) pass it
 through; `CodeEditor.tsx`'s own six pre-existing call sites of the old, settings-only `indentUnit` (two
 Ctrl+K chords and the Tab handler, in each of `HighlightedEditor`/`PlainTextEditor`) were all switched to
-`indentUnitForLanguage(effectiveLanguage, ...)`. **Changing the tab size/character this way never rewrites a
+`indentUnitForLanguage(effectiveLanguage, ...)`. **Tab is 2 spaces by default for every language** (asked for directly): `editorSettings.ts`'s defaults are `tabInsertsSpaces: true`, `tabSpaceCount: 2`, and Monaco no longer guesses the indent from the file (`detectIndentation: false`; the tab options are also set on the model), so a file indented with 4 spaces still gets 2 per Tab. A value saved in Settings → Text editors still wins. Verified live (debug build, real CDP keys): Tab on a new line of a `.md` and a `.txt` file indented with 4 spaces inserted 2. **Changing the tab size/character this way never rewrites a
 file already on disk** — it only decides what a future Tab press inserts and how an existing tab character
 *renders*, the same as the generic per-language setting this overrides already only ever did.
 

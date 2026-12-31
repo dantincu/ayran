@@ -352,6 +352,9 @@ const MonacoCodeEditor = forwardRef<CodeEditorHandle, Props>(function MonacoCode
       readOnly,
       automaticLayout: true,
       minimap: { enabled: false },
+      // Never guess the indentation from the file's own content: Tab inserts what Settings → Text editors
+      // says (2 spaces by default), whatever the file was indented with.
+      detectIndentation: false,
     })
     editorRef.current = editor
     // Monaco 0.57's default input surface is a `<div class="native-edit-context">` built on the browser's
@@ -599,7 +602,7 @@ const MonacoCodeEditor = forwardRef<CodeEditorHandle, Props>(function MonacoCode
   }, [effectiveLanguage, settings?.highlightDisabled])
 
   useEffect(() => {
-    const tab = effectiveTabSettings(effectiveLanguage, settings?.tabInsertsSpaces ?? false, settings?.tabSpaceCount ?? 4)
+    const tab = effectiveTabSettings(effectiveLanguage, settings?.tabInsertsSpaces ?? true, settings?.tabSpaceCount ?? 2)
     editorRef.current?.updateOptions({
       readOnly,
       wordWrap: settings?.wrapLines === false ? 'off' : 'on',
@@ -608,6 +611,8 @@ const MonacoCodeEditor = forwardRef<CodeEditorHandle, Props>(function MonacoCode
       insertSpaces: tab.insertSpaces,
       tabSize: tab.size,
     })
+    // Tab size and spaces are the model's own options too; set them there so nothing guessed earlier wins.
+    editorRef.current?.getModel()?.updateOptions({ insertSpaces: tab.insertSpaces, tabSize: tab.size, indentSize: tab.size })
   }, [readOnly, settings?.wrapLines, settings?.lineNumbers, settings?.showWhitespace, settings?.tabInsertsSpaces, settings?.tabSpaceCount, effectiveLanguage])
 
   /** Writes the "Edit or insert a link" popup's result back — the Monaco equivalent of `TextFieldMenu.tsx`'s own

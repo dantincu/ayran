@@ -138,7 +138,7 @@ const MobileCodeMirrorEditor = forwardRef<CodeEditorHandle, Props>(function Mobi
         readOnlyCompartment.of(EditorState.readOnly.of(readOnly ?? false)),
         wrapCompartment.of(settings?.wrapLines === false ? [] : EditorView.lineWrapping),
         whitespaceCompartment.of(settings?.showWhitespace ? highlightWhitespace() : []),
-        tabCompartment.of(tabExtensions(effectiveLanguage, settings?.tabInsertsSpaces ?? false, settings?.tabSpaceCount ?? 4)),
+        tabCompartment.of(tabExtensions(effectiveLanguage, settings?.tabInsertsSpaces ?? true, settings?.tabSpaceCount ?? 2)),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
             const text = update.state.doc.toString()
@@ -246,7 +246,7 @@ const MobileCodeMirrorEditor = forwardRef<CodeEditorHandle, Props>(function Mobi
 
   useEffect(() => {
     viewRef.current?.dispatch({
-      effects: tabCompartment.reconfigure(tabExtensions(effectiveLanguage, settings?.tabInsertsSpaces ?? false, settings?.tabSpaceCount ?? 4)),
+      effects: tabCompartment.reconfigure(tabExtensions(effectiveLanguage, settings?.tabInsertsSpaces ?? true, settings?.tabSpaceCount ?? 2)),
     })
   }, [settings?.tabInsertsSpaces, settings?.tabSpaceCount, tabCompartment, effectiveLanguage])
 
