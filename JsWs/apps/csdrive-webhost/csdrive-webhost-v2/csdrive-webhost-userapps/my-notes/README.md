@@ -17,4 +17,14 @@ To leave the header out, so the page behaves like any other note's with only the
 esbuild rewrites the file in place, so the link survives a rebuild; anything that deletes `dist` breaks it (make it
 again with `mklink /H <note>\01\code\my-notes.js dist\my-notes.js`).
 
+`src/loader.ts` builds twice: `dist/my-notes-loader.js` and `dist/my-notes-loader-no-header.js`, a notebook's viewer
+script that loads the bundle into every note of the notebook, with its header or without it. A viewer script is put
+in the page as inline text, so it can't carry `data-header="off"` itself; the loader adds a real
+`<script src="…/my-notes.js">`, with the attribute in the no-header build. The bundle's place is
+`BUNDLE_IN_NOTEBOOK` in `src/loader.ts`, relative to the notebook's root folder; the loader looks for it in each
+folder above the note, nearest first. A note that loads the bundle itself is left alone.
+
+`npm run copy-bundle` copies `dist/my-notes.js` and both loaders to the folders listed in `scripts/copy-bundle.mjs` (relative to
+`%A%`), for the notes that use a plain copy of the bundle instead of a hard link.
+
 The theme chosen in the header is kept in the page's own app state (`note-theme`), one value per note.

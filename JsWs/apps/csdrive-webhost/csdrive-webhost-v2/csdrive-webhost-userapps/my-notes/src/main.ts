@@ -25,7 +25,9 @@ const withHeader = (document.currentScript as HTMLScriptElement | null)?.dataset
 
 // A header above the note (never over it): the note scrolls in its own box below the header.
 // "Contents" lists the headings, each with its page; the box shows the page at the top of the view and takes a page to go to.
-if (withHeader) document.addEventListener('DOMContentLoaded', () => {
+// Built once the whole note is there: on DOMContentLoaded when this script is in the note itself, at once when a
+// loader added it later (a notebook's viewer script runs after the page has loaded).
+function setUpHeader() {
   const style = document.createElement('style')
   style.textContent = headerCss
   document.head.appendChild(style)
@@ -273,7 +275,7 @@ if (withHeader) document.addEventListener('DOMContentLoaded', () => {
   // Back at the top (or never scrolled): both headers show, still without sliding.
   lastTop = scroller.scrollTop
   if (lastTop <= 40) setHeadersHidden(false)
-  window.addEventListener('load', restore)
+  if (document.readyState !== 'complete') window.addEventListener('load', restore)
   const win = window.__TAURI__?.webviewWindow?.getCurrentWebviewWindow()
   win?.listen('sync-refresh-no-scroll', () => sessionStorage.removeItem(KEY))
   win?.listen('sync-scroll-to-line', (event) => {
@@ -292,4 +294,9 @@ if (withHeader) document.addEventListener('DOMContentLoaded', () => {
     if (by < 0) pinned = false
     if (by) scroller.scrollBy(0, by)
   })
-})
+}
+
+if (withHeader) {
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setUpHeader)
+  else setUpHeader()
+}
