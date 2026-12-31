@@ -2044,8 +2044,11 @@ async fn fill_origin(pool: &SqlitePool, app: Option<&AppHandle>, response: &mut 
     let window_relative_path: String = row.get("relative_path");
     let origin: Origin = row.get::<Option<String>, _>("origin").and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
     response.relative_path = origin.path.unwrap_or_else(|| window_relative_path.clone());
+    // Which folder of this device the page is in (`origin.root`, unless a link took the tab to a page elsewhere).
+    let mut page_root = origin.root.clone();
     // A tab the person opened a link in shows another file of the same storage than the one the window was opened for.
-    if let Some(link) = row.get::<Option<String>, _>("link_page") {
+    let link_page = row.get::<Option<String>, _>("link_page");
+    if let Some(link) = &link_page {
         let path = percent_encoding::percent_decode_str(link.split('?').next().unwrap_or("")).decode_utf8_lossy().to_string();
         // Where the page is, from its address: what it is told about itself follows the page (in a tab of a system app's window
         // the window's own origin — bundled — is not the page's).
@@ -2059,25 +2062,33 @@ async fn fill_origin(pool: &SqlitePool, app: Option<&AppHandle>, response: &mut 
                 response.filen = Some(FilenOrigin { account_id: user_id as i64, email, branch: None, branch_index: branch });
                 path
             }
-            Some(Ok(crate::notes_pages::Special::Device { path, .. })) => {
+            Some(Ok(crate::notes_pages::Special::Device { root, path })) => {
                 response.storage = "DeviceFolder".to_string();
                 response.filen = None;
+                page_root = Some(root);
                 path
             }
             _ => {
                 response.storage = "UserFolder".to_string();
                 response.filen = None;
+                page_root = None;
                 path
             }
         };
-        if kind == "system" {
-            response.opened_by = "NotesApp".to_string();
-        }
     }
-    response.opened_by = origin.opened_by.unwrap_or_else(|| "AdminApp".to_string());
+    // The window's own origin says where its page is only while no link took the tab elsewhere: a linked page's
+    // storage, root and Filen account were just worked out from its address above, and must not be put back to the
+    // window's (they were, which told a note opened from Notes' list it was the window's page, and kept its notebook's
+    // viewer script from being found).
+    response.opened_by = match (&link_page, kind.as_str()) {
+        (Some(_), "system") => "NotesApp".to_string(),
+        _ => origin.opened_by.unwrap_or_else(|| "AdminApp".to_string()),
+    };
     response.role = origin.role.unwrap_or_default();
-    response.storage = origin.storage.unwrap_or_else(|| if kind == "system" { "Bundled" } else { "UserFolder" }.to_string());
-    response.filen = origin.filen;
+    if link_page.is_none() {
+        response.storage = origin.storage.unwrap_or_else(|| if kind == "system" { "Bundled" } else { "UserFolder" }.to_string());
+        response.filen = origin.filen;
+    }
     // The window's own relative path (not `response.relative_path`, which may have just become the
     // *page's* path — a link, or a file opened from Filen): `top_bar::root_of` only recognises Notes'
     // own windows (`system:notes`), whatever page one of its tabs is currently showing.
@@ -2091,7 +2102,7 @@ async fn fill_origin(pool: &SqlitePool, app: Option<&AppHandle>, response: &mut 
     // present, and picks the script up there.
     if let Some(app) = app {
         if response.role != crate::user_action::ROLE {
-            if let Some(snippet) = crate::note_viewer_script::snippet_for(app, pool, &response.storage, origin.root.as_deref(), response.filen.as_ref(), &response.relative_path).await {
+            if let Some(snippet) = crate::note_viewer_script::snippet_for(app, pool, &response.storage, page_root.as_deref(), response.filen.as_ref(), &response.relative_path).await {
                 response.code_snippets.push(snippet);
             }
         }

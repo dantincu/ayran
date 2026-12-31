@@ -737,6 +737,8 @@ separately click-verified for that specific case). `npx tsc --noEmit`, `npm run 
 `cargo test --lib` (286 tests, 2 ignored) all clean throughout.
 
 
+**Fixed later — a note opened from Notes' own list never got its notebook's viewer script** (reported live: "the theme doesn't appear to be applied to the notes", with a loader script set as the viewer script). A click in the notes list shows the note through a *link* in a tab of the reused note window (`open_note_tab` → `tabs.link_page`). `fill_origin` worked out the page's storage from that link, then overwrote it with the window's own origin (a `NoteWebApp` window has none, so it read `UserFolder`, with no root) — so for a note in a picked folder `snippet_for` looked in the wrong source and found no notebook. Every test above had opened the file directly (`open_file_as_web_app`/`open_new_secondary_window`), which never sets `link_page`. Now the window's origin only supplies storage/root/Filen when there is no link, and the root comes from the link's own `@device/<root>/…` address (`page_root`). Verified live (debug build, real CDP): a notebook in a folder added through the real folder picker, a note opened with `open_note_tab` the way the list does — the loader ran and the note took the theme. **Not reproduced on the build before the fix**; the cause is from reading the code.
+
 ## Prompts and windows: the rules of `docs/app-security.md` (`prompt_guard.rs`, `window_host::MAX_OPEN_WINDOWS`)
 
 **Read `docs/app-security.md` before widening what a page or a window may do**, and put a warning about any of its requirements a change touches in the final reply. What it asks, and what implements it:
