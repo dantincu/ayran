@@ -5,9 +5,8 @@ body > #csdrive-top-bar.csdrive-tb-persisted-hidden, body > #csdrive-top-bar.csd
 #note-header { flex: none; display: flex; flex-direction: column; background: var(--panel-bg); border-bottom: 1px solid var(--border); max-height: 70vh; overflow: hidden; transition: max-height 0.25s ease, border-bottom-width 0.25s ease; }
 #note-header.scroll-hidden { max-height: 0; border-bottom-width: 0; }
 #note-header.no-anim { transition: none; }
-#note-header select { font: inherit; max-width: 16em; padding: 2px 4px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); }
-/* The quoted blocks keep the app's own theme (its colours copied onto them, see the script); the rest of the
-   page takes the theme chosen in the header. Nested quotes inherit from the outer one. */
+/* The quoted blocks take their own theme (the app's by default — its colours are set on them by the script); the
+   rest of the page takes the page's. Nested quotes inherit from the outer one. */
 #note-content blockquote:not(blockquote blockquote) { background: var(--bg); color: var(--fg); padding: 8px 14px; border-radius: 0 8px 8px 0; opacity: 1; }
 #note-header .row { display: flex; align-items: center; gap: 8px; padding: 6px 16px; }
 #note-header button { font: inherit; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); cursor: pointer; }
@@ -24,3 +23,12 @@ body > #csdrive-top-bar.csdrive-tb-persisted-hidden, body > #csdrive-top-bar.csd
 #note-toc a span:last-child { color: var(--muted); }
 #note-scroller { flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; }
 #note-content { max-width: 60rem; margin: 0 auto; padding: 16px; }
+#note-header button.icon { display: inline-flex; align-items: center; justify-content: center; padding: 3px 6px; }
+#note-themes { position: fixed; inset: 0; z-index: 100; display: flex; align-items: flex-start; justify-content: center; padding-top: 10vh; background: rgba(0, 0, 0, 0.35); }
+#note-themes[hidden] { display: none; }
+#note-themes .panel { display: flex; flex-direction: column; gap: 12px; min-width: min(22rem, 90vw); padding: 14px 16px 16px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-bg); color: var(--fg); box-shadow: 0 8px 30px rgba(0, 0, 0, 0.3); }
+#note-themes .title-row { display: flex; align-items: center; justify-content: space-between; }
+#note-themes label { display: flex; flex-direction: column; gap: 4px; }
+#note-themes select { font: inherit; padding: 3px 4px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); }
+#note-themes button.close { font: inherit; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); cursor: pointer; }
+#note-themes button.close:hover { background: var(--row-hover); }

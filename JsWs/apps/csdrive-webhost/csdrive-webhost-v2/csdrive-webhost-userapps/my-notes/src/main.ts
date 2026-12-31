@@ -1,6 +1,6 @@
 // my-notes: what a note opened as a web app gets on top of the plain page. Always: the note's own styles
 // (src/note.css), which take the app's current theme (the colours the page's bootstrap sets as CSS variables). With
-// the header (the default): a header with the contents, a theme picker and a page box (pages split by
+// the header (the default): a header with the contents, a themes dialog (the page's and the quoted blocks') and a page box (pages split by
 // `<div class="page-number">Page N</div>` markers), the note scrolling in a box of its own below it, the scroll kept
 // across a reload, both headers hiding on scrolling down, and the editor's mirror-scroll and nudges followed.
 //
@@ -46,8 +46,7 @@ function setUpHeader() {
   header.innerHTML = `
     <div class="row">
       <button type="button" id="note-toc-button" aria-expanded="false" aria-controls="note-toc">Contents</button>
-      <label for="note-theme">Theme</label>
-      <select id="note-theme" title="The theme of this page, apart from the quoted blocks, which keep the app's own"></select>
+      <button type="button" id="note-themes-button" class="icon" title="Themes of this page and of its quoted blocks" aria-label="Themes" aria-haspopup="dialog"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg></button>
       <span style="flex: 1"></span>
       <label for="note-page">Page</label>
       <input id="note-page" inputmode="numeric" autocomplete="off" title="The page at the top of the view — type a page and press Enter to go there">
@@ -142,22 +141,44 @@ function setUpHeader() {
   box.addEventListener('focus', () => box.select())
   box.addEventListener('blur', showPage)
 
-  // Themes: the app's own theme (the colours the page's bootstrap puts on the root element) stays on the quoted
-  // blocks; the rest of the page takes the theme chosen here, set on the body. "The app's theme" (the default)
-  // sets nothing on the body, so it simply inherits. Light or dark follows the app's mode either way. The choice is
-  // kept in this page's own app state.
+  // Themes, chosen in a dialog opened from the header: one for the page and one for its quoted blocks. "The app's
+  // theme" (the default for both) is the app's current theme — the colours the page's bootstrap puts on the root
+  // element. The page's is set on the body; the quoted blocks' on their own rule (they'd otherwise inherit the
+  // page's). Light or dark follows the app's mode either way. Both choices are kept in this page's own app state
+  // (`note-theme`, `note-quote-theme`).
   const THEME_VARS = ['bg', 'fg', 'muted', 'border', 'accent', 'accent-fg', 'accent-text', 'panel-bg', 'row-hover']
   const colorsToVars = (c: ThemeColors): Record<string, string> => ({ 'bg': c.bg, 'fg': c.fg, 'muted': c.muted, 'border': c.border, 'accent': c.accent, 'accent-fg': c.accentFg, 'accent-text': c.accentText || c.accent, 'panel-bg': c.panel, 'row-hover': c.hover })
-  const themeSelect = header.querySelector<HTMLSelectElement>('#note-theme')!
+  const themesDialog = document.createElement('div')
+  themesDialog.id = 'note-themes'
+  themesDialog.hidden = true
+  themesDialog.innerHTML = `
+    <div class="panel" role="dialog" aria-modal="true" aria-labelledby="note-themes-title">
+      <div class="title-row"><strong id="note-themes-title">Themes</strong><button type="button" class="close" title="Close (Esc)" aria-label="Close">✕</button></div>
+      <label>The page<select id="note-theme"></select></label>
+      <label>The quoted blocks<select id="note-quote-theme"></select></label>
+    </div>`
+  document.body.appendChild(themesDialog)
+  const themeSelect = themesDialog.querySelector<HTMLSelectElement>('#note-theme')!
+  const quoteSelect = themesDialog.querySelector<HTMLSelectElement>('#note-quote-theme')!
+  const themesButton = header.querySelector<HTMLButtonElement>('#note-themes-button')!
+  const openThemes = () => { themesDialog.hidden = false; themeSelect.focus() }
+  const closeThemes = () => { themesDialog.hidden = true; themesButton.focus() }
+  themesButton.addEventListener('click', openThemes)
+  themesDialog.querySelector('.close')!.addEventListener('click', closeThemes)
+  themesDialog.addEventListener('click', (e) => { if (e.target === themesDialog) closeThemes() })
+  themesDialog.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); closeThemes() } })
   const quoteStyle = document.createElement('style')
   document.head.appendChild(quoteStyle)
   const themes = new Map<string, Theme>()
   let chosenTheme = ''
+  let chosenQuoteTheme = ''
   const isDark = () => document.documentElement.getAttribute('data-theme-mode') === 'dark'
   const applyThemes = () => {
     const root = document.documentElement.style
+    const qt = themes.get(chosenQuoteTheme)
+    const qvars = qt ? colorsToVars(isDark() ? qt.dark : qt.light) : null
     quoteStyle.textContent = '#note-content blockquote:not(blockquote blockquote) { ' +
-      THEME_VARS.map((v) => root.getPropertyValue('--' + v) ? `--${v}: ${root.getPropertyValue('--' + v)};` : '').join(' ') + ' }'
+      THEME_VARS.map((v) => { const val = qvars?.[v] || root.getPropertyValue('--' + v); return val ? `--${v}: ${val};` : '' }).join(' ') + ' }'
     const t = themes.get(chosenTheme)
     const vars = t ? colorsToVars(isDark() ? t.dark : t.light) : null
     for (const v of THEME_VARS) {
@@ -169,9 +190,8 @@ function setUpHeader() {
   const invoke = window.__TAURI__?.core?.invoke
   const option = (value: string, text: string) => { const o = document.createElement('option'); o.value = value; o.textContent = text; return o }
   if (invoke) {
-    Promise.all([invoke('list_theme_catalog'), invoke('list_custom_themes').catch(() => []), invoke('get_app_state', { key: 'note-theme' }).catch(() => null)])
-      .then(([catalog, custom, saved]: [Theme[], Theme[], unknown]) => {
-        themeSelect.appendChild(option('', "The app's theme"))
+    Promise.all([invoke('list_theme_catalog'), invoke('list_custom_themes').catch(() => []), invoke('get_app_state', { key: 'note-theme' }).catch(() => null), invoke('get_app_state', { key: 'note-quote-theme' }).catch(() => null)])
+      .then(([catalog, custom, saved, savedQuote]: [Theme[], Theme[], unknown, unknown]) => {
         const groups = new Map<string, Theme[]>()
         for (const t of catalog) {
           themes.set(t.id, t)
@@ -180,25 +200,34 @@ function setUpHeader() {
         }
         for (const t of custom) themes.set(t.id, t)
         if (custom.length) groups.set('Your saved themes', custom)
-        for (const [family, list] of groups) {
-          const g = document.createElement('optgroup')
-          g.label = family
-          for (const t of list) g.appendChild(option(t.id, t.name))
-          themeSelect.appendChild(g)
+        for (const select of [themeSelect, quoteSelect]) {
+          select.appendChild(option('', "The app's theme"))
+          for (const [family, list] of groups) {
+            const g = document.createElement('optgroup')
+            g.label = family
+            for (const t of list) g.appendChild(option(t.id, t.name))
+            select.appendChild(g)
+          }
         }
         chosenTheme = typeof saved === 'string' && themes.has(saved) ? saved : ''
+        chosenQuoteTheme = typeof savedQuote === 'string' && themes.has(savedQuote) ? savedQuote : ''
         themeSelect.value = chosenTheme
+        quoteSelect.value = chosenQuoteTheme
         applyThemes()
       })
       .catch(() => {
-        themeSelect.appendChild(option('', "The app's theme"))
-        themeSelect.disabled = true
+        for (const select of [themeSelect, quoteSelect]) { select.appendChild(option('', "The app's theme")); select.disabled = true }
       })
   }
   themeSelect.addEventListener('change', () => {
     chosenTheme = themeSelect.value
     applyThemes()
     invoke?.('set_app_state', { key: 'note-theme', value: chosenTheme }).catch(() => {})
+  })
+  quoteSelect.addEventListener('change', () => {
+    chosenQuoteTheme = quoteSelect.value
+    applyThemes()
+    invoke?.('set_app_state', { key: 'note-quote-theme', value: chosenQuoteTheme }).catch(() => {})
   })
   applyThemes()
 
@@ -234,7 +263,7 @@ function setUpHeader() {
   // header comes back with it. Neither hides while this header is in use (the contents open, the page box focused).
   let headersHidden = false
   let lastTop = 0
-  const inUse = () => !toc.hidden || header.contains(document.activeElement)
+  const inUse = () => !toc.hidden || !themesDialog.hidden || header.contains(document.activeElement)
   const setHeadersHidden = (hide: boolean) => {
     if (hide && inUse()) hide = false
     headersHidden = hide

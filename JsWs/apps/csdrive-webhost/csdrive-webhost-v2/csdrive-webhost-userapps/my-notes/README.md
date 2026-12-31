@@ -6,7 +6,7 @@ Transcript note), kept out of the note's own `<style>`/`<script>` in one bundle.
 - `src/note.css`: the note's own styles (layout helpers, the page markers), in the app's current theme.
 - `src/header.css`: the header's and the scroll box's styles.
 - `src/main.ts`: injects the styles and, unless the header is turned off, moves the note into a box of its own below
-  a header (Contents, Theme, the page box), keeps the scroll across a reload, hides both headers on scrolling down,
+  a header (Contents, a Themes button, the page box), keeps the scroll across a reload, hides both headers on scrolling down,
   and follows the editor's mirror-scroll and nudges.
 
 `npm install`, then `npm run build` writes `dist/my-notes.js`, one classic script (CSS included). A note loads it
@@ -27,4 +27,4 @@ folder above the note, nearest first. A note that loads the bundle itself is lef
 `npm run copy-bundle` copies `dist/my-notes.js` and both loaders to the folders listed in `scripts/copy-bundle.mjs` (relative to
 `%A%`), for the notes that use a plain copy of the bundle instead of a hard link.
 
-The theme chosen in the header is kept in the page's own app state (`note-theme`), one value per note.
+The Themes button opens a dialog with two themes: the page's and the quoted blocks' (both "The app's theme" by default). They are kept in the page's own app state (`note-theme`, `note-quote-theme`), one value each per note.
